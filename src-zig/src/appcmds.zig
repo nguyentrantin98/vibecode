@@ -231,6 +231,25 @@ fn approvedConfig(a: Allocator, raw: []const u8, key: []const u8) !?[]u8 {
     return aw.written();
 }
 
+/// Whether chats run on `key` when it is the ANTHROPIC_API_KEY of `env`: an interactive `claude`
+/// takes the variable only once the key is approved in its global config (a headless one always does).
+pub fn apiKeyApproved(a: Allocator, env: *const std.process.Environ.Map, key: []const u8) bool {
+    const raw = core.readFileAlloc(a, claudeGlobalConfig(a, env) catch return false, 64 << 20) catch return false;
+    return isApproved(a, raw, key);
+}
+
+fn isApproved(a: Allocator, raw: []const u8, key: []const u8) bool {
+    const trimmed = std.mem.trim(u8, key, " \t\r\n");
+    const tail = trimmed[trimmed.len -| 20..];
+    const cfg = std.json.parseFromSliceLeaky(Value, a, raw, .{ .parse_numbers = false }) catch return false;
+    const approved = field(field(cfg, "customApiKeyResponses"), "approved") orelse return false;
+    if (approved != .array) return false;
+    for (approved.array.items) |v| {
+        if (v == .string and std.mem.eql(u8, v.string, tail)) return true;
+    }
+    return false;
+}
+
 fn claude_api_key(c: *ipc.Call) !ApiKeyState {
     return apiKeyState(c.arena, readApiKeyFile(c.arena));
 }
@@ -555,4 +574,9 @@ test "approvedConfig" {
         \\}
     , (try approvedConfig(a, "{}", key)).?);
     try std.testing.expectError(error.NotAnObject, approvedConfig(a, "[]", key));
+
+    try std.testing.expect(isApproved(a, out, key));
+    try std.testing.expect(!isApproved(a, "{\"customApiKeyResponses\": {\"approved\": [\"x\"], \"rejected\": [\"" ++ tail ++ "\"]}}", key));
+    try std.testing.expect(!isApproved(a, "{}", key));
+    try std.testing.expect(!isApproved(a, "not json", key));
 }

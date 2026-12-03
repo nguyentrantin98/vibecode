@@ -771,11 +771,17 @@ fn runClaude(a: Allocator, fail: *core.Fail, prompt: []const u8) ![]const u8 {
     }
     const cwd = try dir(a);
     core.makePath(cwd) catch {};
+    // a headless claude takes ANTHROPIC_API_KEY as it is, even a key the user said No to in a chat
+    // (chats then run on the login, and this fails with "Invalid API key"): keep it only when chats use it
+    var env = try core.cleanEnvShared().clone(a);
+    if (env.get("ANTHROPIC_API_KEY")) |key| {
+        if (!(@hasDecl(m.appcmds, "apiKeyApproved") and m.appcmds.apiKeyApproved(a, &env, key))) _ = env.swapRemove("ANTHROPIC_API_KEY");
+    }
     // no saved session (keeps the chat history clean), no MCP servers — it only needs to read the prompt
     var child = std.process.spawn(core.io, .{
         .argv = &.{ path, "-p", "--output-format", "json", "--model", MODEL, "--no-session-persistence", "--strict-mcp-config" },
         .cwd = .{ .path = cwd },
-        .environ_map = core.cleanEnvShared(),
+        .environ_map = &env,
         .stdin = .pipe,
         .stdout = .pipe,
         .stderr = .pipe,
