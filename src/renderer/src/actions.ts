@@ -1,3 +1,5 @@
+// window.api must exist before this module's top-level listeners run (it may land in another chunk)
+import './api'
 import { clearAttachments } from './attachments'
 import { basename, uid, useStore, type Chat, type EditorTab, type WebTab } from './store'
 import { createTerm, disposeTerm, focusTerm, menuShown, onTerminalEvents, readScreen, restartTerm, setTerminalClear, setTerminalTheme, writeToTerm, readScreenTail } from './terminals'

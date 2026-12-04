@@ -8,6 +8,7 @@
  *   created {id}                        the chat a `new` made
  * and acts on: hello, watch {id}, unwatch, send {id, text}, keys {id, data}, new {cwd, text}.
  */
+import './api'
 import type { ChatLog } from '../../shared/types'
 import { useStore, type Chat } from './store'
 import { menuShown, screenLines } from './terminals'

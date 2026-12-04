@@ -2,6 +2,7 @@
  * vibe-chats: the tools Claude in one chat uses to start, prompt, wait on, read and answer the other
  * chats (src-zig/src/chats.zig relays the calls here and carries the answers back).
  */
+import './api'
 import type { ChatItem } from '../../shared/types'
 import { AGENTS, agentDef, type AgentId } from '../../shared/agents'
 import { useStore, basename, type Chat } from './store'
