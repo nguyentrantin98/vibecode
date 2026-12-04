@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Plus } from 'lucide-react'
 import { AGENTS, type AgentId } from '../../../shared/agents'
 import { useStore } from '../store'
-import { defaultAgent } from '../actions'
+import { defaultAgent, newRemoteChat } from '../actions'
 import { useT } from '../i18n'
 
 /**
@@ -127,6 +127,21 @@ export function NewChatMenu(props: { title: string; className?: string; size?: n
                 </button>
               )
             })}
+            {def && (
+              <>
+                <div className="menu-sep">{t('Elsewhere', 'Nơi khác')}</div>
+                <button
+                  className="menu-item"
+                  title={t('Run the default agent on another machine over SSH (it must be installed and signed in there)', 'Chạy agent mặc định trên máy khác qua SSH (máy đó phải cài và đăng nhập sẵn)')}
+                  onClick={() => {
+                    setAt(null)
+                    newRemoteChat(def)
+                  }}
+                >
+                  <span className="menu-item-main">{t('On another machine (SSH)…', 'Trên máy khác (SSH)…')}</span>
+                </button>
+              </>
+            )}
           </div>,
           document.body
         )}

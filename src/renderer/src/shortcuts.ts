@@ -16,12 +16,15 @@ import {
   cycleTab,
   defaultAgent,
   newChat,
+  newRemoteChat,
   newShell,
   openBrowser,
   openFolder,
   reopenClosedTab,
+  notifyOn,
   selectChat,
   toggleBottom,
+  toggleNotify,
   toggleTheme
 } from './actions'
 import { focusTerm } from './terminals'
@@ -56,9 +59,11 @@ export const COMMANDS: Command[] = [
   { id: 'openFolder', label: ['Open folder…', 'Mở thư mục…'], keys: 'Ctrl+O', run: () => void openFolder(null, { autoChat: false }) },
 
   { id: 'newChat', label: ['New chat', 'Chat mới'], keys: 'Ctrl+Shift+N', run: () => void (defaultAgent() && newChat()) },
+  { id: 'remoteChat', label: ['New chat on another machine (SSH)…', 'Chat mới trên máy khác (SSH)…'], run: () => newRemoteChat() },
   { id: 'nextChat', label: ['Next chat', 'Chat tiếp theo'], keys: 'Ctrl+Alt+→', run: () => cycleChat(1) },
   { id: 'prevChat', label: ['Previous chat', 'Chat trước'], keys: 'Ctrl+Alt+←', run: () => cycleChat(-1) },
   { id: 'focusChat', label: ['Focus chat', 'Chuyển tới chat'], keys: 'Ctrl+Shift+L', run: () => focusActiveChat() },
+  { id: 'goToChat', label: ['Go to chat… (the ones that need you first)', 'Tới chat… (chat cần bạn lên đầu)'], keys: 'Ctrl+Shift+A', run: () => palette('#') },
   {
     id: 'closeChat',
     label: ['Close chat', 'Đóng chat'],
@@ -91,6 +96,16 @@ export const COMMANDS: Command[] = [
   { id: 'viewFiles', label: ['Show This PC (browse the whole computer)', 'Hiện This PC (duyệt toàn bộ máy tính)'], run: () => useStore.setState({ centerView: 'files' }) },
 
   { id: 'theme', label: ['Toggle light / dark theme', 'Bật/tắt giao diện sáng / tối'], run: () => void toggleTheme() },
+  {
+    id: 'notify',
+    // says what picking it will do
+    get label(): [string, string] {
+      return notifyOn()
+        ? ['Turn off notifications when a chat finishes or needs you', 'Tắt thông báo khi chat xong việc hoặc cần bạn']
+        : ['Turn on notifications when a chat finishes or needs you', 'Bật thông báo khi chat xong việc hoặc cần bạn']
+    },
+    run: () => toggleNotify()
+  },
   {
     id: 'language',
     label: ['Change language: English / Tiếng Việt', 'Đổi ngôn ngữ: English / Tiếng Việt'],
@@ -168,6 +183,8 @@ function commandFor(e: KeyboardEvent): string | null {
         return 'reopenTab'
       case 'l':
         return 'focusChat'
+      case 'a':
+        return 'goToChat'
       // Ctrl+Shift+C in a terminal copies (Windows Terminal / VS Code)
       case 'c':
         return term ? null : 'chats'

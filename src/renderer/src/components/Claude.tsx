@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Brain, Check, ChevronDown, FileText, Gauge, GitBranch, GripVertical, Image as ImageIcon, ListChecks, MessageSquare, Monitor, Copy, Download, GitCommitHorizontal, Shield, ShieldCheck, ShieldOff, History, Plus, RefreshCw, RotateCcw, Sparkles, Play, FastForward, Upload, Paperclip, Square, SquareTerminal, Trash2, X, ExternalLink, Ellipsis, FlaskConical, ScanSearch, Shrink, KeyRound } from 'lucide-react'
+import { Bot, Brain, Check, ChevronDown, FileText, Gauge, GitBranch, GripVertical, Image as ImageIcon, ListChecks, MessageSquare, Monitor, Copy, Download, GitCommitHorizontal, Shield, ShieldCheck, ShieldOff, History, Plus, RefreshCw, RotateCcw, Sparkles, Play, FastForward, Upload, Paperclip, Square, SquareTerminal, Trash2, X, ExternalLink, Ellipsis, FlaskConical, ScanSearch, Shrink, KeyRound, PanelBottom, PanelBottomClose, Maximize2, Minimize2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
+import { Group, Panel, Separator } from 'react-resizable-panels'
 import { basename, useStore, type Chat } from '../store'
 import { SlidePill, useEnterAnimation } from './motion'
 import {
@@ -25,6 +26,8 @@ import {
   loadProjectBypass,
   toggleProjectBypass,
   toggleDesktop,
+  toggleSplit,
+  toggleZoom,
   setClaudeApiKey
 } from '../actions'
 import { attachTerm, detachTerm, fitTerm, focusTerm, writeToTerm } from '../terminals'
@@ -188,12 +191,14 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
   const t = useT()
   const chat = useStore((s) => s.chats.find((c) => c.id === id))
   const active = useStore((s) => s.activeChatId === id)
+  // another chat fills the area: this column steps aside (kept mounted, its terminal untouched)
+  const zoomedAway = useStore((s) => s.chats.some((c) => c.zoomed && c.id !== id))
   const images = useChatImages(chat?.sessionId)
   const tasks = useChatTasks(chat?.sessionId)
   const runningTasks = tasks.filter((x) => x.status === 'running').length
   const files = useChatFiles(chat?.sessionId)
   const changedFiles = files.filter((f) => f.action !== 'read').length
-  const git = useChatGit(chat?.cwd ?? '', chat?.status ?? 'idle')
+  const git = useChatGit(chat?.host ? '' : (chat?.cwd ?? ''), chat?.status ?? 'idle')
   const [tab, setTab] = useState<ColTab>('terminal')
   // Chat (drawn from Claude's transcript) or Terminal: the last one picked; other agents only have the terminal
   const [lastView, setLastView] = useState<'chat' | 'terminal'>('terminal')
@@ -201,7 +206,8 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
   const col = useRef<HTMLDivElement>(null)
   const termFrame = useRef<HTMLDivElement>(null)
   const isClaude = !!chat && agentDef(chat.agent).id === 'claude'
-  const view = isClaude ? lastView : 'terminal'
+  // the Chat view reads the transcript on this computer: a chat on another machine has only its terminal
+  const view = isClaude && !chat?.host ? lastView : 'terminal'
 
   // the terminal stays under the other views, so it must not keep the keyboard
   const leaveTerminal = (to: Exclude<ColTab, 'terminal'>): void => {
@@ -271,7 +277,7 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
   return (
     <div
       ref={col}
-      className={`chat-col${active ? ' active' : ''}${asking ? ' asking' : ''}${dragging === id ? ' dragging' : ''}${dropHere ? ' drop' : ''}`}
+      className={`chat-col${active ? ' active' : ''}${asking ? ' asking' : ''}${dragging === id ? ' dragging' : ''}${dropHere ? ' drop' : ''}${zoomedAway ? ' zoomed-away' : ''}`}
       onMouseDownCapture={() => !active && selectChat(id, false)}
       onDragOver={(e) => {
         if (!dragging || dragging === id) return
@@ -287,7 +293,11 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
         moveChat(dragging, id)
       }}
     >
-      <div className="chat-col-head" onContextMenu={(e) => chatMenu(e, { chatId: id }, 'title')}>
+      <div
+        className="chat-col-head"
+        onContextMenu={(e) => chatMenu(e, { chatId: id }, 'title')}
+        onDoubleClick={(e) => !(e.target as HTMLElement).closest('button, input') && toggleZoom(id)}
+      >
         <span
           className="chat-col-grip"
           draggable
@@ -305,8 +315,11 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
         <span className="chat-col-dot" title={asking ? t('Needs your answer', 'Cần bạn trả lời') : statusText(chat.status, t)}>
           <StatusDot status={chat.status} attention={chat.attention} asking={asking} />
         </span>
-        <span className="chat-col-project" title={t(`Project: ${chat.cwd}`, `Dự án: ${chat.cwd}`)}>
-          {project}
+        <span
+          className="chat-col-project"
+          title={chat.host ? t(`Runs on ${chat.host} over SSH, in ${chat.cwd}`, `Chạy trên ${chat.host} qua SSH, trong ${chat.cwd}`) : t(`Project: ${chat.cwd}`, `Dự án: ${chat.cwd}`)}
+        >
+          {chat.host ? `${chat.host}:${project}` : project}
         </span>
         {!isClaude && <span className="chat-agent">{agentDef(chat.agent).label}</span>}
         <ChatTitle place="title" chatId={id} title={chat.title} className="chat-col-title" />
@@ -316,9 +329,20 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
               <RefreshCw size={14} />
             </button>
           )}
-          <button className="icon-btn" title={t(`Earlier chats in ${project}`, `Các chat trước trong ${project}`)} onClick={history}>
-            <History size={14} />
-          </button>
+          {!chat.host && (
+            <button
+              className={`icon-btn${chat.split ? ' on' : ''}`}
+              title={chat.split ? t('Close the terminal under this chat', 'Đóng terminal dưới chat này') : t(`A terminal under this chat, in ${project}`, `Một terminal dưới chat này, trong ${project}`)}
+              onClick={() => toggleSplit(id)}
+            >
+              {chat.split ? <PanelBottomClose size={14} /> : <PanelBottom size={14} />}
+            </button>
+          )}
+          {!chat.host && (
+            <button className="icon-btn" title={t(`Earlier chats in ${project}`, `Các chat trước trong ${project}`)} onClick={history}>
+              <History size={14} />
+            </button>
+          )}
           <NewChatMenu
             className="icon-btn"
             size={15}
@@ -335,6 +359,8 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
         xterm's scroll position to the top of the buffer and replay the enter animation on return.
         Chat / Images / Files / Tasks cover it instead.
       */}
+      <Group orientation="vertical" className="chat-split">
+        <Panel id="agent" minSize="20%">
       <div className="term-frame" ref={termFrame}>
         <div className="term-layer" style={tab === 'terminal' ? undefined : { visibility: 'hidden' }}>
           <TerminalView id={id} autoFocus={false} />
@@ -354,10 +380,22 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
           </div>
         )}
       </div>
+        </Panel>
+        {chat.split && (
+          <>
+            <Separator className="resize-handle v" />
+            <Panel id="shell" defaultSize="35%" minSize="10%">
+              <div className="term-frame bottom">
+                <TerminalView id={chat.split} />
+              </div>
+            </Panel>
+          </>
+        )}
+      </Group>
       {/* the Chat view shows the tray itself, right above its message box */}
       {tab !== 'chat' && <AttachmentTray chatId={id} />}
       <div className={`quick-bar chat-col-foot${busy ? ' busy' : done ? ' done' : ''}`}>
-        {isClaude && (
+        {isClaude && !chat.host && (
           <button
             className="icon-btn"
             title={view === 'terminal' ? t('Show as a chat (tool calls folded up)', 'Xem dạng chat (thu gọn lệnh gọi tool)') : t("Show Claude Code's own screen", 'Xem màn hình gốc của Claude Code')}
@@ -737,6 +775,17 @@ function MoreMenu({ chat, onDone }: { chat: Chat; onDone: () => void }): React.J
     {
       title: t('This chat', 'Chat này'),
       items: [
+        {
+          key: 'zoom',
+          icon: chat.zoomed ? <Minimize2 size={14} /> : <Maximize2 size={14} />,
+          label: chat.zoomed ? t('Show every chat', 'Hiện mọi chat') : t('Zoom this chat', 'Phóng to chat này'),
+          hint: t('Only this column, the others hidden (double-click its title bar)', 'Chỉ cột này, ẩn các cột khác (nhấp đúp thanh tiêu đề)'),
+          on: !!chat.zoomed,
+          run: () => {
+            setOpen(false)
+            toggleZoom(chat.id)
+          }
+        },
         isClaude && {
           key: 'copy',
           icon: <Copy size={14} />,

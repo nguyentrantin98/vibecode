@@ -405,7 +405,8 @@ fn app_relaunch(c: *ipc.Call) !bool {
     // a dev build is restarted by hand
     if (core.debug) return false;
     const exe = try std.process.executablePathAlloc(core.io, c.arena);
-    if (@hasDecl(m.pty, "killAll")) m.pty.killAll();
+    // the chats carry on in the PTY host: the new copy picks them back up
+    if (@hasDecl(m.pty, "closeAll")) m.pty.closeAll();
     if (@hasDecl(m.windowing, "releaseInstance")) m.windowing.releaseInstance();
     _ = try std.process.spawn(core.io, .{ .argv = &.{exe}, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
     quitApp();
@@ -472,7 +473,8 @@ fn app_install_update(c: *ipc.Call) !void {
     const head = try http.download(c.arena, r.url, .{}, path, null, null);
     if (head.status < 200 or head.status >= 300) return c.fail("HTTP {d}", .{head.status});
     _ = try std.process.spawn(core.io, .{ .argv = &.{ path, "/P", "/R", "/UPDATE" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
-    if (@hasDecl(m.pty, "killAll")) m.pty.killAll();
+    // the chats carry on in the PTY host (the installer replaces this executable, not the host's copy)
+    if (@hasDecl(m.pty, "closeAll")) m.pty.closeAll();
     quitApp();
 }
 

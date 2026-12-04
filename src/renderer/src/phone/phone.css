@@ -209,6 +209,10 @@ a.btn {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
+}
+.row-esc {
+  flex: none;
 }
 .row-title {
   white-space: nowrap;

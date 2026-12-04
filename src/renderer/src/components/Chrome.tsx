@@ -23,11 +23,11 @@ import {
   SquareDashedPlus,
   SquareTerminal
 } from 'lucide-react'
-import { basename, useStore } from '../store'
+import { basename, useStore, type Chat } from '../store'
 import { defaultAgent, installedAgents, openFile, openFolder, openSession, selectChat, setDefaultAgent, toggleBottom, toggleTheme } from '../actions'
 import { AGENTS, agentDef } from '../../../shared/agents'
 import { languageOf } from '../fileModelsLite'
-import { FileIcon, Logo } from './icons'
+import { FileIcon, Logo, StatusDot, statusText } from './icons'
 import type { UsageLimit } from '../../../shared/types'
 import { revealIn } from '../scroll'
 import { TempMeter } from './Thermal'
@@ -609,8 +609,12 @@ function fuzzy(q: string, t: string): number {
   return score
 }
 
+/** Chats in the order they need you: a question first, then finished and unseen, working, the rest. */
+const NEED = (c: Chat): number => (c.status !== 'exited' && c.asking ? 0 : c.attention ? 1 : c.status === 'working' ? 2 : c.status === 'idle' ? 3 : 4)
+
 /**
- * Ctrl+P: files. With ">" first (Ctrl+Shift+P / F1): every command and its shortcut.
+ * Ctrl+P: files. With ">" first (Ctrl+Shift+P / F1): every command and its shortcut. With "#" first
+ * (Ctrl+Shift+A): every open chat, the ones that need you on top.
  * "@" jumps to a symbol in the open file, ":" to a line.
  */
 export function QuickOpen(): React.JSX.Element {
@@ -620,6 +624,8 @@ export function QuickOpen(): React.JSX.Element {
   const [sel, setSel] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
   const commandMode = q.startsWith('>')
+  const chatMode = q.startsWith('#')
+  const chats = useStore((s) => s.chats)
   const t = useT()
 
   useEffect(() => {
@@ -631,7 +637,7 @@ export function QuickOpen(): React.JSX.Element {
   // typing stays responsive in big projects: the list catches up a frame later
   const dq = useDeferredValue(q)
   const fileHits = useMemo(() => {
-    if (dq.startsWith('>')) return []
+    if (dq.startsWith('>') || dq.startsWith('#')) return []
     const needle = dq.trim().toLowerCase()
     if (!needle) return files.slice(0, 60)
     const hits: { f: string; s: number }[] = []
@@ -653,7 +659,16 @@ export function QuickOpen(): React.JSX.Element {
       .sort((a, b) => b.s - a.s)
       .map((x) => x.c)
   }, [commandMode, q, t])
-  const count = commandMode ? commandHits.length : fileHits.length
+  const chatHits = useMemo(() => {
+    if (!chatMode) return []
+    const needle = q.slice(1).trim().toLowerCase()
+    return chats
+      .map((c, i) => ({ c, i, s: fuzzy(needle, `${c.title} ${basename(c.cwd)} ${agentDef(c.agent).label}`.toLowerCase()) }))
+      .filter((x) => x.s >= 0)
+      .sort((a, b) => NEED(a.c) - NEED(b.c) || (needle ? b.s - a.s : a.i - b.i))
+      .map((x) => x.c)
+  }, [chatMode, q, chats])
+  const count = commandMode ? commandHits.length : chatMode ? chatHits.length : fileHits.length
 
   useEffect(() => setSel(0), [q])
   useEffect(() => {
@@ -672,8 +687,14 @@ export function QuickOpen(): React.JSX.Element {
     // after the palette is gone, so focus lands where the command puts it
     setTimeout(c.run)
   }
+  const pickChat = (c: Chat): void => {
+    close()
+    setTimeout(() => selectChat(c.id))
+  }
   const pick = (i: number): void => {
-    if (commandMode) {
+    if (chatMode) {
+      if (chatHits[i]) pickChat(chatHits[i])
+    } else if (commandMode) {
       if (commandHits[i]) runCommand(commandHits[i])
     } else if (fileHits[i]) pickFile(fileHits[i])
   }
@@ -685,7 +706,13 @@ export function QuickOpen(): React.JSX.Element {
           <Search size={15} />
           <input
             autoFocus
-            placeholder={commandMode ? t('Type a command…', 'Nhập lệnh…') : t('Search files by name…  (> commands · @ symbol · : line)', 'Tìm tệp theo tên…  (> lệnh · @ ký hiệu · : dòng)')}
+            placeholder={
+              commandMode
+                ? t('Type a command…', 'Nhập lệnh…')
+                : chatMode
+                  ? t('Go to chat: title, project or agent…', 'Tới chat: tiêu đề, dự án hoặc agent…')
+                  : t('Search files by name…  (> commands · # chats · @ symbol · : line)', 'Tìm tệp theo tên…  (> lệnh · # chat · @ ký hiệu · : dòng)')
+            }
             value={q}
             onChange={(e) => {
               const v = e.target.value
@@ -710,7 +737,17 @@ export function QuickOpen(): React.JSX.Element {
           />
         </div>
         <div className="palette-list" ref={listRef}>
-          {commandMode
+          {chatMode
+            ? chatHits.map((c, i) => (
+                <div key={c.id} className={`palette-row${i === sel ? ' sel' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => pickChat(c)}>
+                  <StatusDot status={c.status} attention={c.attention} asking={c.status !== 'exited' && c.asking} />
+                  <span className="palette-name">{c.title}</span>
+                  <span className="palette-dir">
+                    {basename(c.cwd)} · {agentDef(c.agent).label} · {c.status !== 'exited' && c.asking ? t('Needs you', 'Cần bạn') : statusText(c.status, t)}
+                  </span>
+                </div>
+              ))
+            : commandMode
             ? commandHits.map((c, i) => (
                 <div key={c.id} className={`palette-row${i === sel ? ' sel' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => runCommand(c)}>
                   <span className="palette-name">{t(...c.label)}</span>
@@ -728,7 +765,7 @@ export function QuickOpen(): React.JSX.Element {
                 )
               })}
           {count === 0 && (
-            <div className="palette-empty">{commandMode ? t('No matching commands', 'Không có lệnh phù hợp') : !root ? t('Open a folder first', 'Hãy mở một thư mục trước') : files.length ? t('No matching files', 'Không có tệp phù hợp') : t('Indexing…', 'Đang lập chỉ mục…')}</div>
+            <div className="palette-empty">{chatMode ? t('No matching chats', 'Không có chat phù hợp') : commandMode ? t('No matching commands', 'Không có lệnh phù hợp') : !root ? t('Open a folder first', 'Hãy mở một thư mục trước') : files.length ? t('No matching files', 'Không có tệp phù hợp') : t('Indexing…', 'Đang lập chỉ mục…')}</div>
           )}
         </div>
       </div>

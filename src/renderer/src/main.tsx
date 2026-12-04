@@ -1,5 +1,6 @@
 import './api'
 import './remote'
+import './chatTools'
 import '@fontsource-variable/geist'
 import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/600.css'

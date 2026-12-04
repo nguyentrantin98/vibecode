@@ -21,6 +21,11 @@ Run the installer (no admin rights needed, it installs for the current user). VI
 ## Features
 
 - **Parallel chats**: every open chat gets its own column, side by side (drag a column by its grip to move it); the column you click drives the Source code and Web tabs on the right. Other agents (Codex, Gemini…) work too.
+- **Agent status and notifications**: every chat shows whether its agent is working, finished while you were elsewhere, or **needs you** (stopped on a numbered question), for Claude Code, Codex, Gemini, Qwen, Copilot and OpenCode alike. When a chat you are not looking at finishes or asks something, a card pops up at the bottom-right of the screen and the taskbar button blinks; click the card to jump to that chat (turn this off from the command palette). **Ctrl+Shift+A** lists every chat, the ones that need you first.
+- **Agents working together**: Claude in a chat gets the `vibe-chats` tools: it can open another chat (Claude, Codex, Gemini…) with a task, optionally in its own git worktree, wait for it, read its answer, send it follow-ups, answer its questions and close it. Ask e.g. *"have Codex review this in a worktree and tell me what it finds"*.
+- **Worktrees and split panes**: right-click a chat or a project → **New chat in a new worktree…** gives the chat its own checkout on a new branch (in `<repo>/.claude/worktrees`, kept out of the repo's changes); **Remove this worktree…** deletes it again (the branch stays). The panel button in a chat's title bar opens a terminal under the agent in the same folder; double-click the title bar to zoom that chat (the others hide).
+- **Chats outlive the app**: the agents run in a small background process, so closing, restarting or updating VIBE CODE leaves a working chat working; when the app opens again it picks each one back up, screen and all. **Quit** from the tray icon ends them.
+- **Chats on another machine**: right-click the new-chat button → **On another machine (SSH)…** runs the agent over `ssh -t` in a folder on a server (the agent must be installed and signed in there; key-based SSH, or type the password into the chat).
 - **Minimal UI**: buttons are icons only; hover one for its name. The center tabs (Source code, Web, dbX, Zalo, Gmail, Office) sit in the title bar.
 - **Claude history**: the Chats sidebar lists every project and conversation from `~/.claude/projects` (shared with the Claude desktop app, the CLI and the IDE extensions) and updates live. Clicking a conversation resumes it in its own folder.
 - **Editor + Git**: Monaco editor, go to file / symbol, a live *Changes* panel with diffs, commit history and a branch switcher.
@@ -50,6 +55,7 @@ the cursor.
 | Ctrl+Shift+N | New chat |
 | Alt+1…9 · Ctrl+Alt+← / → | Switch chat · previous / next chat |
 | Ctrl+Shift+L | Put the cursor in the open chat |
+| Ctrl+Shift+A | Go to chat (the ones that need you first) |
 | Ctrl+1 / 2 / 3 / 4 | Source code / Web / dbX / Zalo tab |
 | Ctrl+Shift+E / G / C | Explorer / Changes / Chats |
 | Ctrl+` · Ctrl+J · Ctrl+Shift+` | Toggle terminal · toggle panel · new terminal |

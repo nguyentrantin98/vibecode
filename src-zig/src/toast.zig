@@ -146,12 +146,47 @@ fn place(w: *W.Window, h: f64) void {
 pub const commands = .{
     .{ "toast_click", toast_click },
     .{ "toast_close", toast_close },
+    .{ "toast_chat", toast_chat },
 };
 
-/// A card was clicked: bring the app up on the task list.
-fn toast_click(_: *ipc.Call, _: struct { id: ?[]const u8 = null }) !void {
+/// Cards of a chat carry this before its id.
+const chat_prefix = "chat:";
+
+/// A card was clicked: bring the app up on that chat, or (Zalo cards) on the task list.
+fn toast_click(_: *ipc.Call, a: struct { id: ?[]const u8 = null }) !void {
     if (@hasDecl(m.windowing, "show")) m.windowing.show();
+    const id = a.id orelse "";
+    if (std.mem.startsWith(u8, id, chat_prefix)) return core.emit("chat:focus", .{id[chat_prefix.len..]});
     core.emit("zalo:showTasks", .{});
+}
+
+/// A chat finished or waits on an answer while the user looks elsewhere: a card, and the taskbar
+/// button blinks when the window is not in front.
+fn toast_chat(call: *ipc.Call, a: struct { id: []const u8, agent: []const u8, title: []const u8, body: []const u8, project: []const u8, asking: bool }) !void {
+    const tag: ToastTag = if (a.asking)
+        .{ .text = settings.tr("Needs you", "Cần bạn"), .color = "#f0b429" }
+    else
+        .{ .text = settings.tr("Done", "Xong"), .color = "#4ade80" };
+    show(&.{.{
+        .id = try std.mem.concat(call.arena, u8, &.{ chat_prefix, a.id }),
+        .name = a.agent,
+        .title = a.title,
+        .body = a.body,
+        .meta = a.project,
+        .tag = tag,
+    }});
+    host.onUi(flashMain, .{});
+}
+
+fn flashMain() void {
+    const w = W.findWindow(host.main_label) orelse return;
+    if (w.isFocused()) return;
+    var info = std.mem.zeroes(c.FLASHWINFO);
+    info.cbSize = @sizeOf(c.FLASHWINFO);
+    info.hwnd = w.hwnd;
+    // until the window comes to the front
+    info.dwFlags = c.FLASHW_TRAY | c.FLASHW_TIMERNOFG;
+    _ = c.FlashWindowEx(&info);
 }
 
 /// The page's stack changed to `height` CSS px; 0 = the last card is gone, so the window goes.

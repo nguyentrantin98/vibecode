@@ -5,11 +5,13 @@
 //!   vibe-dbx      http://127.0.0.1:<port>/db/<chatId>    — the databases connected in DBX (dbX tab)
 //!   vibe-zalo     http://127.0.0.1:<port>/zalo/<chatId>  — the personal Zalo account
 //!   vibe-office   http://127.0.0.1:<port>/office/<chatId> — the files open in the Office tab (docs, sheets, PDFs)
+//!   vibe-chats    http://127.0.0.1:<port>/chats/<chatId>  — the other chats: start, prompt, wait on, read them
 //! and one more once the user turns Desktop control on for the chat:
 //!   vibe-desktop  http://127.0.0.1:<port>/desktop/<chatId> — the other apps on the Windows desktop
 //! Streamable HTTP transport with plain JSON replies (no SSE), guarded by a per-launch token.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("core.zig");
 const http = @import("http.zig");
 const m = @import("modules.zig");
@@ -24,6 +26,7 @@ const DB = "vibe-dbx";
 const ZALO = "vibe-zalo";
 const DESKTOP = "vibe-desktop";
 const OFFICE = "vibe-office";
+const CHATS = "vibe-chats";
 
 var port: std.atomic.Value(u16) = .init(0);
 
@@ -43,14 +46,78 @@ fn token() []const u8 {
     return &token_buf;
 }
 
-/// Starts the server on a free localhost port; returns once chats can be given a config.
+/// Starts the server on a localhost port; returns once chats can be given a config. The port and
+/// token are the ones of the last launch when they can be: a chat that kept running in the PTY
+/// host across the restart still has them in its `--mcp-config`.
 pub fn start() !void {
-    const address = try net.IpAddress.parse("127.0.0.1", 0);
-    var server = try address.listen(core.io, .{});
+    var arena: std.heap.ArenaAllocator = .init(core.gpa);
+    defer arena.deinit();
+    const saved = loadSaved(arena.allocator());
+    if (saved) |s| if (s.token.len == token_buf.len) {
+        token_mutex.lock();
+        @memcpy(&token_buf, s.token);
+        token_made = true;
+        token_mutex.unlock();
+    };
+    const last: u16 = if (saved) |s| s.port else 0;
+    if (last != 0) {
+        if (listen(last)) |server| return serveOn(server) else |_| {}
+        // the previous copy of the app may still be closing (a relaunch): its port is free in a
+        // moment. Chats asking for a config meanwhile wait for it (`configFor`).
+        const t = try std.Thread.spawn(.{}, retryPort, .{last});
+        t.detach();
+        return;
+    }
+    try serveOn(try listen(0));
+}
+
+fn listen(p: u16) !net.Server {
+    const address = try net.IpAddress.parse("127.0.0.1", p);
+    return address.listen(core.io, .{});
+}
+
+fn serveOn(listener: net.Server) !void {
+    var server = listener;
     errdefer server.deinit(core.io);
     const t = try std.Thread.spawn(.{}, acceptLoop, .{server});
     t.detach();
     port.store(server.socket.address.getPort(), .seq_cst);
+    save(server.socket.address.getPort());
+}
+
+fn retryPort(last: u16) void {
+    var tries: u32 = 0;
+    while (tries < 25) : (tries += 1) {
+        core.sleepMs(200);
+        if (listen(last)) |server| {
+            serveOn(server) catch {};
+            return;
+        } else |_| {}
+    }
+    // taken by something else: a new one (chats still running from before lose these tools)
+    serveOn(listen(0) catch |e| return std.log.err("MCP server: {s}", .{@errorName(e)})) catch {};
+}
+
+const Saved = struct { port: u16 = 0, token: []const u8 = "" };
+
+fn savedPath(a: Allocator) ![]u8 {
+    return core.dataPath(a, &.{ "mcp", "server.json" });
+}
+
+fn loadSaved(a: Allocator) ?Saved {
+    // (tests have no profile folder of their own)
+    if (builtin.is_test) return null;
+    const body = core.readFileAlloc(a, savedPath(a) catch return null, 4096) catch return null;
+    return core.fromJson(Saved, a, body) catch null;
+}
+
+fn save(p: u16) void {
+    if (builtin.is_test) return;
+    var arena: std.heap.ArenaAllocator = .init(core.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const json = core.toJson(a, Saved{ .port = p, .token = token() }) catch return;
+    core.writeAtomic(savedPath(a) catch return, json) catch {};
 }
 
 fn acceptLoop(listener: net.Server) void {
@@ -122,7 +189,7 @@ fn authorized(header: ?[]const u8, tok: []const u8) bool {
 }
 
 fn isKind(kind: []const u8) bool {
-    for ([_][]const u8{ "mcp", "db", "zalo", "office", "desktop" }) |k| if (std.mem.eql(u8, k, kind)) return true;
+    for ([_][]const u8{ "mcp", "db", "zalo", "office", "desktop", "chats" }) |k| if (std.mem.eql(u8, k, kind)) return true;
     return false;
 }
 
@@ -145,6 +212,9 @@ fn parseTarget(a: Allocator, target: []const u8) ?Route {
 
 /// `--mcp-config` file for one chat (rewritten each launch: the port and token change).
 pub fn configFor(a: Allocator, chat: []const u8) ?[]u8 {
+    // (still waiting for the last launch's port, see `start`)
+    var waited: u32 = 0;
+    while (port.load(.seq_cst) == 0 and waited < 6000) : (waited += 100) core.sleepMs(100);
     const p = port.load(.seq_cst);
     if (p == 0) return null;
     const name = std.mem.concat(a, u8, &.{ fileName(a, chat) catch return null, ".json" }) catch return null;
@@ -179,6 +249,7 @@ fn configJson(a: Allocator, p: u16, tok: []const u8, chat: []const u8, desktop: 
         .{ .name = DB, .kind = "db" },
         .{ .name = ZALO, .kind = "zalo" },
         .{ .name = OFFICE, .kind = "office" },
+        .{ .name = CHATS, .kind = "chats" },
         .{ .name = DESKTOP, .kind = "desktop" },
     };
     for (servers) |s| {
@@ -221,6 +292,7 @@ fn serverOf(kind: []const u8) Server {
     if (std.mem.eql(u8, kind, "zalo")) return .{ .name = ZALO, .instructions = instructionsOf(m.zalo) };
     if (std.mem.eql(u8, kind, "office")) return .{ .name = OFFICE, .instructions = instructionsOf(m.office) };
     if (std.mem.eql(u8, kind, "desktop")) return .{ .name = DESKTOP, .instructions = instructionsOf(m.desktop) };
+    if (std.mem.eql(u8, kind, "chats")) return .{ .name = CHATS, .instructions = instructionsOf(m.chats) };
     return .{ .name = BROWSER, .instructions = BROWSER_INSTRUCTIONS };
 }
 
@@ -242,6 +314,12 @@ const not_available = "This tool is not available in this build of VIBE CODE.";
 fn textTool(comptime mod: type, a: Allocator, name: []const u8, args: Value, fail: *core.Fail) ![]const u8 {
     if (!@hasDecl(mod, "callTool")) return fail.set(a, not_available, .{});
     return text(a, try mod.callTool(a, name, args, fail));
+}
+
+/// A vibe-chats tool: what the page answered, as text.
+fn chatsTool(a: Allocator, chat: []const u8, name: []const u8, args: Value, fail: *core.Fail) ![]const u8 {
+    if (!@hasDecl(m.chats, "callTool")) return fail.set(a, not_available, .{});
+    return text(a, try m.chats.callTool(a, chat, name, args, fail));
 }
 
 /// The JSON text of a method's result; null when there is no such method.
@@ -270,6 +348,8 @@ fn handle(a: Allocator, kind: []const u8, chat: []const u8, method: []const u8, 
             try toolsOf(m.office, a)
         else if (is(kind, "desktop"))
             try toolsOf(m.desktop, a)
+        else if (is(kind, "chats"))
+            try toolsOf(m.chats, a)
         else
             browser_tools;
         return try std.mem.concat(a, u8, &.{ "{\"tools\":", tools, "}" });
@@ -294,6 +374,8 @@ fn handle(a: Allocator, kind: []const u8, chat: []const u8, method: []const u8, 
             textTool(m.office, a, tool, args, &fail)
         else if (is(kind, "desktop"))
             (if (@hasDecl(m.desktop, "callTool")) m.desktop.callTool(a, chat, tool, args, &fail) else fail.set(a, not_available, .{}))
+        else if (is(kind, "chats"))
+            chatsTool(a, chat, tool, args, &fail)
         else
             callBrowser(a, chat, tool, args, &fail);
         const content = result catch |e|
@@ -967,12 +1049,13 @@ test "the config file of a chat" {
 
     const v = J.parse(a, try configJson(a, 4321, "tok", "chat 1/é", false)).?;
     const servers = J.get(v, "mcpServers").?.object;
-    try std.testing.expectEqual(@as(usize, 4), servers.count());
+    try std.testing.expectEqual(@as(usize, 5), servers.count());
     try std.testing.expectEqualStrings("http", J.str(J.path(v, &.{ "mcpServers", "vibe-browser", "type" })).?);
     try std.testing.expectEqualStrings("http://127.0.0.1:4321/mcp/chat%201%2F%C3%A9", J.str(J.path(v, &.{ "mcpServers", "vibe-browser", "url" })).?);
     try std.testing.expectEqualStrings("http://127.0.0.1:4321/db/chat%201%2F%C3%A9", J.str(J.path(v, &.{ "mcpServers", "vibe-dbx", "url" })).?);
     try std.testing.expectEqualStrings("http://127.0.0.1:4321/zalo/chat%201%2F%C3%A9", J.str(J.path(v, &.{ "mcpServers", "vibe-zalo", "url" })).?);
     try std.testing.expectEqualStrings("http://127.0.0.1:4321/office/chat%201%2F%C3%A9", J.str(J.path(v, &.{ "mcpServers", "vibe-office", "url" })).?);
+    try std.testing.expectEqualStrings("http://127.0.0.1:4321/chats/chat%201%2F%C3%A9", J.str(J.path(v, &.{ "mcpServers", "vibe-chats", "url" })).?);
     try std.testing.expectEqualStrings("Bearer tok", J.str(J.path(v, &.{ "mcpServers", "vibe-office", "headers", "Authorization" })).?);
     try std.testing.expect(J.path(v, &.{ "mcpServers", "vibe-desktop" }) == null);
     // the URL the config names is the route the server reads back

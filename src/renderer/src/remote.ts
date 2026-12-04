@@ -48,12 +48,12 @@ function listChanged(): void {
 
 /* ---- the terminal of a chat a phone has open ---- */
 
-/** The numbered choice Claude waits on, as buttons: `❯ 1. Yes` / `  2. No`. */
+/** The numbered choice the agent waits on, as buttons: `❯ 1. Yes` / `  2. No` (Codex `›`, Gemini `●` / `○`). */
 function menuOf(lines: string[]): { n: string; label: string; sel: boolean }[] | null {
   const out = new Map<string, { n: string; label: string; sel: boolean }>()
   for (const raw of lines.slice(-20)) {
     const line = raw.replace(/^[\s│┃|]+|[\s│┃|]+$/g, '')
-    const m = /^(❯)?\s*(\d+)\.\s+(.+)$/.exec(line)
+    const m = /^([❯›●])?[\s○]*(\d+)\.\s+(.+)$/.exec(line)
     if (m) out.set(m[2], { n: m[2], label: m[3].trim().replace(/\s{2,}/g, ' — '), sel: !!m[1] })
   }
   return out.size ? [...out.values()] : null

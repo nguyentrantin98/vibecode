@@ -322,23 +322,43 @@ function renderList(): void {
     list.replaceChildren(h('div', { class: 'empty' }, online ? t('No chats open on the computer.', 'Máy tính chưa mở chat nào.') : ''))
     return
   }
-  // grouped by project, in the order the computer lists them
-  const groups = new Map<string, ChatRow[]>()
-  for (const c of chats) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c])
+  const row = (c: ChatRow, project = false): Node => {
+    const s = statusOf(c)
+    return h(
+      'a',
+      { class: 'row', href: '#/c/' + encodeURIComponent(c.id) },
+      h('span', { class: 'dot ' + s.cls }),
+      h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, c.title), h('span', { class: 'row-sub ' + s.cls }, project ? `${s.text} · ${base(c.cwd)}` : s.text)),
+      // stop a working chat without opening it
+      c.status === 'working' &&
+        h(
+          'button',
+          {
+            class: 'btn small row-esc',
+            title: t('Stop what the AI is doing (Esc)', 'Dừng việc AI đang làm (Esc)'),
+            onclick: (e: Event) => {
+              e.preventDefault()
+              e.stopPropagation()
+              send({ t: 'keys', id: c.id, data: '\x1b' })
+            }
+          },
+          'Esc'
+        )
+    )
+  }
   const out: Node[] = []
+  // the inbox: chats waiting on an answer first, then the ones that finished while you were away
+  const inbox = chats.filter((c) => c.status !== 'exited' && (c.menu || c.attention)).sort((a, b) => Number(b.menu) - Number(a.menu))
+  if (inbox.length) {
+    out.push(h('div', { class: 'group' }, t('Needs you', 'Cần bạn')))
+    for (const c of inbox) out.push(row(c, true))
+  }
+  // the rest grouped by project, in the order the computer lists them
+  const groups = new Map<string, ChatRow[]>()
+  for (const c of chats) if (!inbox.includes(c)) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c])
   for (const [cwd, rows] of groups) {
     out.push(h('div', { class: 'group' }, base(cwd)))
-    for (const c of rows) {
-      const s = statusOf(c)
-      out.push(
-        h(
-          'a',
-          { class: 'row', href: '#/c/' + encodeURIComponent(c.id) },
-          h('span', { class: 'dot ' + s.cls }),
-          h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, c.title), h('span', { class: 'row-sub ' + s.cls }, s.text))
-        )
-      )
-    }
+    for (const c of rows) out.push(row(c))
   }
   list.replaceChildren(...out)
 }

@@ -13,8 +13,11 @@ const lastData = new Map<string, number>()
 
 /**
  * Claude Code redraws its screen even while idle (cursor, hints, focus), so "output arrived" isn't
- * "working". It shows "esc to interrupt" in its footer exactly while it is busy — use that.
+ * "working". It shows "esc to interrupt" in its footer exactly while it is busy — use that. The
+ * other agents show the same kind of hint while they work: Codex "esc to interrupt", Gemini / Qwen /
+ * Copilot "esc to cancel", OpenCode "esc interrupt".
  */
+const BUSY = /esc (to )?(interrupt|cancel)/i
 /**
  * Chats whose output changed since their status was last read. One shared ticker looks at them
  * once output has settled for 200 ms — instead of a timer per chat re-armed on every chunk, which
@@ -25,7 +28,7 @@ const statusDirty = new Set<string>()
 function readStatus(id: string): void {
   const chat = st().chats.find((c) => c.id === id)
   if (!chat || chat.status === 'exited') return
-  const busy = /esc to (interrupt|cancel)/i.test(readScreenTail(id, 8))
+  const busy = BUSY.test(readScreenTail(id, 8))
   if (busy) blankChats.delete(id)
   if (busy && chat.status !== 'working') st().patchChat(id, { status: 'working' })
   if (!busy && chat.status !== 'idle') {
@@ -34,12 +37,40 @@ function readStatus(id: string): void {
     // a turn just ended (maybe with a commit or checkout): the Changes panel catches up even if a
     // file event went missing
     if (chat.status === 'working') refreshGit()
+    // (stopped on a question: the "needs you" card below says so instead)
+    if (chat.status === 'working' && !menuShown(id)) notifyChat(chat, false)
   }
 }
 
 function checkStatus(id: string): void {
   statusDirty.add(id)
 }
+
+/* ---------------- Notifications: a chat finished or waits on you ---------------- */
+
+const NOTIFY_KEY = 'vibe.notify'
+/** Cards for chats that finish or wait on you while you look elsewhere (on unless turned off). */
+export const notifyOn = (): boolean => remembered(NOTIFY_KEY, '1') === '1'
+export function toggleNotify(): void {
+  remember(NOTIFY_KEY, notifyOn() ? '0' : '1')
+}
+
+/** A card (and a blinking taskbar button) — unless you are looking at that chat right now. */
+function notifyChat(chat: Chat, asking: boolean): void {
+  if (!notifyOn() || (chat.id === st().activeChatId && document.hasFocus())) return
+  window.api.chats.notify({
+    id: chat.id,
+    agent: agentDef(chat.agent).label,
+    title: chat.title,
+    body: asking ? tr('Waiting on your answer', 'Đang chờ bạn trả lời') : tr('Finished — your turn', 'Đã xong — tới lượt bạn'),
+    project: basename(chat.cwd),
+    asking
+  })
+}
+
+window.api.chats.onFocus((id) => {
+  if (st().chats.some((c) => c.id === id)) selectChat(id)
+})
 
 setInterval(() => {
   if (!statusDirty.size) return
@@ -53,7 +84,12 @@ setInterval(() => {
 
 /** Which chats wait on your answer: one look at every chat's screen, instead of a timer in each column. */
 setInterval(() => {
-  for (const c of st().chats) st().patchChat(c.id, { asking: c.status !== 'exited' && menuShown(c.id) })
+  for (const c of st().chats) {
+    const asking = c.status !== 'exited' && menuShown(c.id)
+    // (not Claude's own startup questions — trust this folder… — which are answered for you)
+    if (asking && !c.asking && (agentDef(c.agent).id !== 'claude' || settled.has(c.id))) notifyChat(c, true)
+    st().patchChat(c.id, { asking })
+  }
 }, 700)
 
 /** Chats past Claude Code's startup prompts: their output is no longer scanned for them. */
@@ -79,6 +115,9 @@ onTerminalEvents({
     if (shell) st().patchShell(id, { title })
   },
   exit: (id, code) => {
+    // the shell split under a chat ended (`exit`): the split closes
+    const host = st().chats.find((c) => c.split === id)
+    if (host) return toggleSplit(host.id)
     const chat = st().chats.find((c) => c.id === id)
     // -1: you typed into a chat whose process had already died; bring it straight back
     if (chat && code === -1) {
@@ -382,8 +421,8 @@ export async function openSession(s: SessionInfo): Promise<void> {
   }
   if (!st().root || !samePath(st().root!, s.projectCwd)) await openFolder(s.projectCwd, { autoChat: false })
   // another agent's chat: that agent picks it back up by its id (`codex resume <id>`)
-  if (agent) return newChat({ cwd: s.cwd, agent, args: ['resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true })
-  newChat({ cwd: s.cwd, args: ['--resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true })
+  if (agent) newChat({ cwd: s.cwd, agent, args: ['resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true })
+  else newChat({ cwd: s.cwd, args: ['--resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true })
 }
 
 /** New chat inside a project from the sidebar tree. */
@@ -478,6 +517,13 @@ interface NewChatOpts {
   launch?: Pick<Chat, 'model' | 'effort' | 'permissionMode'>
   /** false: leave Explorer / Changes where they are (reopening chats after a restart selects one at the end) */
   follow?: boolean
+  /** opened by another chat's agent (vibe-chats): the chat you are in stays the open one */
+  background?: boolean
+  /** on another machine over SSH (`user@server`); `cwd` is a folder there */
+  host?: string
+  /** reopening after a restart: the chat keeps its id and takes its terminal back up in the PTY host when it is still running there */
+  id?: string
+  reattach?: boolean
 }
 
 /**
@@ -499,7 +545,8 @@ function findBlankChat(cwd: string, agentId: AgentId): Chat | undefined {
   )
 }
 
-export function newChat(opts: NewChatOpts = {}): void {
+/** Opens a chat; its id (a blank one already open is reused). */
+export function newChat(opts: NewChatOpts = {}): string | undefined {
   const cwd = opts.cwd ?? st().root
   if (!cwd) return
   // a plain new chat (not a resume / continue) runs the default installed agent
@@ -508,7 +555,10 @@ export function newChat(opts: NewChatOpts = {}): void {
   const blank = fresh && !opts.prompt && !opts.draft && !opts.title
   if (blank) {
     const reuse = findBlankChat(cwd, agent.id)
-    if (reuse) return selectChat(reuse.id)
+    if (reuse) {
+      selectChat(reuse.id)
+      return reuse.id
+    }
   }
   if (agent.id !== 'claude') return newAgentChat(cwd, agent.id, opts, blank)
   let args = opts.args ?? []
@@ -541,7 +591,7 @@ export function newChat(opts: NewChatOpts = {}): void {
   if (opts.prompt) args = [...args, opts.prompt]
   const n = st().chats.length + 1
   const chat: Chat = {
-    id: 'chat-' + uid(),
+    id: opts.id ?? 'chat-' + uid(),
     title: opts.title ?? `${basename(cwd)} : Chat ${n}`,
     pinnedTitle: opts.pinnedTitle ?? false,
     cwd,
@@ -550,6 +600,7 @@ export function newChat(opts: NewChatOpts = {}): void {
     asking: false,
     createdAt: Date.now(),
     claudeArgs: args,
+    host: opts.host,
     sessionId,
     model,
     effort,
@@ -562,16 +613,16 @@ export function newChat(opts: NewChatOpts = {}): void {
     chat.desktop = true
     void window.api.desktop.set(chat.id, true)
   }
-  createTerm({ id: chat.id, cwd: chat.cwd, kind: 'claude', claudeArgs: args })
-  useStore.setState((s) => ({ chats: [...s.chats, chat], activeChatId: chat.id, ...browserForNewChat(s, chat.id) }))
-  if (opts.follow !== false) followChat(chat)
+  createTerm({ id: chat.id, cwd: chat.cwd, kind: 'claude', claudeArgs: args, host: opts.host, reattach: opts.reattach })
+  addChat(chat, opts)
+  return chat.id
 }
 
 /**
  * A chat running another coding agent (Codex, Grok, Gemini…). It has no Claude session id, model
  * or effort; it only starts in bypass mode like Claude chats do, when the agent has such a flag.
  */
-function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: boolean): void {
+function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: boolean): string {
   const agent = agentDef(agentId)
   // Other agents only know default or bypass, so a Claude-only mode (plan, accept edits…) falls back to default.
   const last = remembered(PERMISSION_KEY, NEW_CHAT_DEFAULTS.permissionMode)
@@ -579,7 +630,7 @@ function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: b
   const args = [...(opts.args ?? []), ...agentFlags(agentId, permissionMode)]
   const n = st().chats.filter((c) => c.agent === agentId).length + 1
   const chat: Chat = {
-    id: 'chat-' + uid(),
+    id: opts.id ?? 'chat-' + uid(),
     title: opts.title ?? `${basename(cwd)} : ${agent.label} ${n}`,
     pinnedTitle: opts.pinnedTitle ?? false,
     cwd,
@@ -591,10 +642,21 @@ function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: b
     // set when the chat was opened from the agent's own history: the sidebar matches it by this id
     sessionId: opts.sessionId,
     claudeArgs: args,
+    host: opts.host,
     permissionMode
   }
   if (blank) blankChats.add(chat.id)
-  createTerm({ id: chat.id, cwd, kind: 'claude', agent: agentId, claudeArgs: args })
+  createTerm({ id: chat.id, cwd, kind: 'claude', agent: agentId, claudeArgs: args, host: opts.host, reattach: opts.reattach })
+  addChat(chat, opts)
+  return chat.id
+}
+
+/** The new chat's column; it becomes the open chat unless another chat's agent opened it. */
+function addChat(chat: Chat, opts: NewChatOpts): void {
+  if (opts.background) {
+    useStore.setState((s) => ({ chats: [...s.chats, chat] }))
+    return
+  }
   useStore.setState((s) => ({ chats: [...s.chats, chat], activeChatId: chat.id, ...browserForNewChat(s, chat.id) }))
   if (opts.follow !== false) followChat(chat)
 }
@@ -733,6 +795,8 @@ export function selectChat(id: string, focus = true): void {
 
 /** Explorer / Changes follow the chat you're looking at: open its project unless it's the one already showing. */
 function followChat(chat: Chat): void {
+  // (a folder on another machine: nothing to show here)
+  if (chat.host) return
   const proj = st().projects.find((g) => g.sessions.some((s) => s.id === chat.sessionId))
   const folder = proj?.cwd ?? chat.cwd
   const root = st().root
@@ -820,6 +884,11 @@ export async function newChatFromOfficeFile(path: string): Promise<void> {
 
 export function closeChat(id: string): void {
   const before = st().activeChatId
+  const split = st().chats.find((c) => c.id === id)?.split
+  if (split) {
+    disposeTerm(split)
+    forgetTerm(split)
+  }
   disposeTerm(id)
   clearAttachments(id)
   forgetTerm(id)
@@ -860,9 +929,32 @@ export function restartChat(id: string): void {
     return
   }
   // a chat that never got past startup has nothing to resume: start that same session fresh
-  const saved = !!c.sessionId && st().projects.some((g) => g.sessions.some((s) => s.id === c.sessionId))
+  // (on another machine its sessions aren't listed here: anything sent in it was saved there)
+  const saved = !!c.sessionId && (c.host ? !blankChats.has(id) : st().projects.some((g) => g.sessions.some((s) => s.id === c.sessionId)))
   const base = c.sessionId ? (saved ? ['--resume', c.sessionId] : ['--session-id', c.sessionId]) : ['--continue']
   restartTerm(id, { claudeArgs: [...base, ...launchFlags(c)] })
+}
+
+/** A shell under the agent in the chat's own column (same folder), or that shell closed again. */
+export function toggleSplit(id: string): void {
+  const c = st().chats.find((x) => x.id === id)
+  if (!c) return
+  if (c.split) {
+    disposeTerm(c.split)
+    forgetTerm(c.split)
+    st().patchChat(id, { split: undefined })
+    return
+  }
+  const shell = 'sh-' + uid()
+  createTerm({ id: shell, cwd: c.cwd, kind: 'shell' })
+  st().patchChat(id, { split: shell })
+}
+
+/** The chat's column alone fills the chat area; again: every column back. */
+export function toggleZoom(id: string): void {
+  const zoomed = !st().chats.find((x) => x.id === id)?.zoomed
+  useStore.setState((s) => ({ chats: s.chats.map((c) => (c.id === id ? { ...c, zoomed: zoomed || undefined } : c.zoomed ? { ...c, zoomed: undefined } : c)) }))
+  if (zoomed) selectChat(id)
 }
 
 export function renameChat(id: string, title: string): void {
@@ -870,14 +962,94 @@ export function renameChat(id: string, title: string): void {
   if (t) st().patchChat(id, { title: t, pinnedTitle: true })
 }
 
+/* ---------------- Chats on another machine (SSH) ---------------- */
+
+const HOST_KEY = 'vibe.sshHost'
+const remoteFolderKey = (host: string): string => `vibe.sshFolder:${host}`
+
+/**
+ * A chat whose agent runs on another machine: `ssh -t <host>`, then the agent in a folder there. The
+ * machine needs the agent installed and signed in, and key-based SSH (or the password is typed into
+ * the chat). The app's own tools (Web tab, dbX…) and the Chat view are for chats on this computer.
+ */
+export function newRemoteChat(agent = defaultAgent()): void {
+  if (!agent) return
+  const host = window
+    .prompt(tr('Machine to run the chat on, as for ssh (user@server, or a Host from ~/.ssh/config):', 'Máy chạy chat, như với ssh (user@server, hoặc một Host trong ~/.ssh/config):'), remembered(HOST_KEY, '') ?? '')
+    ?.trim()
+  if (!host) return
+  const cwd = window.prompt(tr(`Folder on ${host}:`, `Thư mục trên ${host}:`), remembered(remoteFolderKey(host), '~') ?? '~')?.trim()
+  if (!cwd) return
+  remember(HOST_KEY, host)
+  remember(remoteFolderKey(host), cwd)
+  newChat({ cwd, agent, host, title: `${host} : ${basename(cwd) || cwd}` })
+}
+
+/* ---------------- Git worktrees: a chat with a checkout of its own ---------------- */
+
+/** A worktree folder made here or by Claude Code's --worktree: <repo>/.claude/worktrees/<name>. */
+export const isWorktree = (cwd: string): boolean => /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+[\\/]?$/i.test(cwd)
+
+/**
+ * A new chat in a git worktree of `cwd`'s repo, on a branch you name: it edits its own copy of the
+ * files, so it can't step on the chats working in the main checkout.
+ */
+export async function newWorktreeChat(cwd: string, agent = defaultAgent()): Promise<void> {
+  if (!agent) return
+  const d = new Date()
+  const two = (n: number): string => String(n).padStart(2, '0')
+  const suggested = `wt-${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`
+  const branch = window
+    .prompt(
+      tr('Branch for the new worktree (made from the current commit when it does not exist yet):', 'Nhánh cho worktree mới (tạo từ commit hiện tại nếu chưa có):'),
+      suggested
+    )
+    ?.trim()
+  if (!branch) return
+  try {
+    const path = await window.api.git.worktreeAdd(cwd, branch)
+    newChat({ cwd: path, agent })
+  } catch (e) {
+    window.alert(tr(`Could not make the worktree:\n${(e as Error).message ?? e}`, `Không tạo được worktree:\n${(e as Error).message ?? e}`))
+  }
+}
+
+/** Closes the chats in a worktree and deletes its folder; its branch and commits stay in the repo. */
+export async function removeWorktree(chatId: string): Promise<void> {
+  const chat = st().chats.find((c) => c.id === chatId)
+  if (!chat || !isWorktree(chat.cwd)) return
+  const path = chat.cwd
+  if (
+    !(await window.api.ask(
+      tr(
+        `Remove the worktree?\n\n${path}\n\nIts chats close and the folder is deleted. The branch and its commits stay in the repo.`,
+        `Xoá worktree?\n\n${path}\n\nCác chat trong đó sẽ đóng và thư mục bị xoá. Nhánh và các commit của nó vẫn còn trong kho.`
+      )
+    ))
+  )
+    return
+  for (const c of st().chats.filter((x) => samePath(x.cwd, path))) closeChat(c.id)
+  // the agents let go of the folder first
+  await new Promise((r) => setTimeout(r, 800))
+  try {
+    await window.api.git.worktreeRemove(path)
+  } catch (e) {
+    const msg = (e as Error).message ?? String(e)
+    if (!(await window.api.ask(tr(`Git did not remove it:\n${msg}\n\nRemove it anyway? Changes not committed in it are lost.`, `Git không xoá:\n${msg}\n\nVẫn xoá? Các thay đổi chưa commit trong đó sẽ mất.`)))) return
+    await window.api.git.worktreeRemove(path, true).catch((e2) => window.alert(String((e2 as Error).message ?? e2)))
+  }
+  loadSessions()
+}
+
 /* The open chats are remembered: after a restart they come back, each picking its conversation back up. */
 const OPEN_CHATS_KEY = 'vibe.openChats'
-type SavedChat = Pick<Chat, 'cwd' | 'title' | 'pinnedTitle' | 'agent' | 'sessionId' | 'model' | 'effort' | 'permissionMode'> & { active?: boolean }
+type SavedChat = Pick<Chat, 'id' | 'cwd' | 'title' | 'pinnedTitle' | 'agent' | 'sessionId' | 'model' | 'effort' | 'permissionMode' | 'desktop' | 'host'> & { active?: boolean }
 
 let savedChatsJson = ''
 useStore.subscribe((s, prev) => {
   if (s.chats === prev.chats && s.activeChatId === prev.activeChatId) return
   const list: SavedChat[] = s.chats.map((c) => ({
+    id: c.id,
     cwd: c.cwd,
     title: c.title,
     pinnedTitle: c.pinnedTitle,
@@ -886,6 +1058,8 @@ useStore.subscribe((s, prev) => {
     model: c.model,
     effort: c.effort,
     permissionMode: c.permissionMode,
+    desktop: c.desktop,
+    host: c.host,
     active: c.id === s.activeChatId || undefined
   }))
   const json = JSON.stringify(list)
@@ -898,7 +1072,11 @@ useStore.subscribe((s, prev) => {
   }
 })
 
-/** Reopen the chats that were open when the app closed, in the same order; returns how many came back. */
+/**
+ * Reopen the chats that were open when the app closed, in the same order; returns how many came back.
+ * A chat whose terminal is still running in the PTY host (the app restarted, the chat did not) is taken
+ * back up there, screen and all; the others pick their conversation back up.
+ */
 export async function restoreChats(): Promise<number> {
   let saved: SavedChat[] = []
   try {
@@ -907,23 +1085,37 @@ export async function restoreChats(): Promise<number> {
     /* storage unavailable or corrupt */
   }
   if (!Array.isArray(saved) || !saved.length) return 0
-  const projects = await window.api.sessions.list().catch(() => [])
+  const [projects, running] = await Promise.all([window.api.sessions.list().catch(() => []), window.api.pty.alive().catch(() => [])])
   const sessions = new Map(projects.flatMap((g) => g.sessions.map((s) => [s.id, s] as const)))
+  const alive = new Set(running)
   const ok = installedAgents()
   let active: string | null = null
   for (const c of saved) {
     const agent = c.agent ?? 'claude'
     const s = c.sessionId ? sessions.get(c.sessionId) : undefined
-    if (!ok.includes(agent) || (s && !s.cwdExists)) continue
-    const base = { cwd: c.cwd, title: c.title, pinnedTitle: c.pinnedTitle, sessionId: c.sessionId, agent }
+    const live = !!c.id && alive.has(c.id) && !st().chats.some((x) => x.id === c.id)
+    const base = { cwd: c.cwd, title: c.title, pinnedTitle: c.pinnedTitle, sessionId: c.sessionId, agent, host: c.host, ...(live ? { id: c.id, reattach: true } : {}) }
+    if (c.host && !live) {
+      // on another machine: its conversations are listed there, not here; pick it back up the way a restart does
+      const args = agent === 'claude' ? (c.sessionId ? ['--resume', c.sessionId] : ['--continue']) : agent === 'codex' && c.sessionId ? ['resume', c.sessionId] : agentDef(agent).resume
+      newChat({ ...base, args, launch: { model: c.model, effort: c.effort, permissionMode: c.permissionMode }, follow: false })
+      if (c.active) active = st().activeChatId
+      continue
+    }
+    if (!ok.includes(agent) || (s && !s.cwdExists && !live)) continue
+    // turned on before the chat starts (or is taken back up): its tools check it
+    if (c.desktop && live) void window.api.desktop.set(c.id, true)
     if (agent === 'claude') {
-      // nothing was ever sent in it: there is no conversation to bring back
-      if (!s) continue
-      newChat({ ...base, args: ['--resume', s.id], launch: { model: c.model, effort: c.effort, permissionMode: c.permissionMode }, follow: false })
+      // nothing was ever sent in it: there is no conversation to bring back (unless it is still running)
+      if (!s && !live) continue
+      // (if it ended after all, it starts again as it would have)
+      const args = s ? ['--resume', s.id] : c.sessionId ? ['--session-id', c.sessionId] : []
+      newChat({ ...base, args, launch: { model: c.model, effort: c.effort, permissionMode: c.permissionMode }, follow: false })
     } else {
       // other agents pick their conversation back up the way a restart does
       newChat({ ...base, args: agent === 'codex' && c.sessionId ? ['resume', c.sessionId] : agentDef(agent).resume, follow: false })
     }
+    if (live && c.desktop) st().patchChat(c.id, { desktop: true })
     if (c.active) active = st().activeChatId
   }
   if (active) selectChat(active)

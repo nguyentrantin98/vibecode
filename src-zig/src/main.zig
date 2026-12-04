@@ -13,6 +13,9 @@ pub const std_options: std.Options = .{
 pub fn main(init: std.process.Init) !void {
     try core.init(init);
 
+    // the background process that keeps the chats' terminals across restarts (pty_host.zig)
+    if (@hasDecl(m.pty, "host") and core.hasArg(m.pty.host.arg)) return m.pty.host.run();
+
     // one instance: launching it again toggles the running window (Guake-style)
     if (@hasDecl(m.windowing, "singleInstance") and !m.windowing.singleInstance()) return;
 
@@ -39,8 +42,8 @@ pub fn main(init: std.process.Init) !void {
 
     host.run();
 
-    // the app is quitting: no terminal or query outlives it
-    if (@hasDecl(m.pty, "killAll")) m.pty.killAll();
+    // the app is quitting: no terminal or query outlives it, except the chats' terminals in the
+    // PTY host (quitting from the tray has ended those already)
     inline for (m.all) |mod| {
         if (@hasDecl(mod, "deinit")) mod.deinit();
     }

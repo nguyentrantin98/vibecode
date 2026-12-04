@@ -63,8 +63,12 @@ export interface PtySpawnOptions {
   agent?: AgentId
   /** extra args for claude (or the chat's agent), e.g. ['--continue'] or ['--resume', id] */
   claudeArgs?: string[]
+  /** run the agent on this machine over SSH (`user@server`); `cwd` is a folder there */
+  host?: string
   cols: number
   rows: number
+  /** a chat reopened after a restart: take its terminal back up in the PTY host if it is still running there, else start it */
+  reattach?: boolean
 }
 
 export interface SessionInfo {

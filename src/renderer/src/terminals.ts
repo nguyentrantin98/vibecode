@@ -694,6 +694,8 @@ export function attachTerm(id: string, container: HTMLElement, focus = true): vo
       e.spawned = true
       e.sent = `${e.term.cols}x${e.term.rows}`
       window.api.pty.spawn({ ...e.spawn, cols: e.term.cols, rows: e.term.rows })
+      // only the first start picks a running terminal back up: a restart starts it anew
+      if (e.spawn.reattach) e.spawn = { ...e.spawn, reattach: undefined }
     }
     if (focus) e.term.focus()
     if (fresh) whenIdle(() => e.el.parentElement && e.el.parentElement !== parking && loadWebgl(e), 400)
@@ -760,11 +762,15 @@ export function giveFiles(id: string, paths: string[]): void {
   focusTerm(id)
 }
 
-/** Claude is showing a numbered choice (permission prompt, plan approval…): "❯ 1. Yes" near the bottom. */
+/**
+ * The agent is showing a numbered choice (permission prompt, plan approval…) near the bottom, its
+ * pointer on one option: Claude Code and Copilot "❯ 1. Yes", Codex "› 1. Yes, proceed", Gemini /
+ * Qwen "● 1. Allow once". Not ">": that is how Claude echoes your own messages.
+ */
 function menuOnScreen(term: Terminal): boolean {
   const b = term.buffer.active
   for (let r = term.rows - 1; r >= Math.max(0, term.rows - 20); r--) {
-    if (/❯\s*\d+\./.test(b.getLine(b.viewportY + r)?.translateToString(true) ?? '')) return true
+    if (/[❯›●]\s*\d+\.\s/.test(b.getLine(b.viewportY + r)?.translateToString(true) ?? '')) return true
   }
   return false
 }

@@ -104,8 +104,19 @@ export const api = {
     kill: (id: string): void => void invoke('pty_kill', { id }),
     /** on screen → output every 5 ms; off screen → batched every 50 ms (far fewer wake-ups) */
     visible: (id: string, visible: boolean): void => void invoke('pty_visible', { id, visible }),
+    /** ids of the terminals still running in the PTY host (kept across app restarts) */
+    alive: (): Promise<string[]> => invoke('pty_alive'),
     onData: (cb: (id: string, data: string) => void): Off => sub(ptyData, cb),
     onExit: (cb: (id: string, code: number) => void): Off => sub(ptyExit, cb)
+  },
+  chats: {
+    /** a card at the bottom-right of the screen for a chat that finished or waits on you; the taskbar button blinks */
+    notify: (o: { id: string; agent: string; title: string; body: string; project: string; asking: boolean }): void => void invoke('toast_chat', o),
+    /** a chat's card was clicked (the window is already brought up) */
+    onFocus: (cb: (id: string) => void): Off => on('chat:focus', cb),
+    /** a vibe-chats tool call from the Claude of chat `req.chat`; answered with `reply` */
+    onRequest: (cb: (req: { id: number; chat: string; tool: string; args: Record<string, unknown> }) => void): Off => on('chats:request', cb),
+    reply: (id: number, ok: boolean, text: string): Promise<void> => invoke('chats_reply', { id, ok, text })
   },
   claude: {
     detect: (): Promise<ClaudeInfo> => invoke('claude_detect'),
@@ -324,7 +335,11 @@ export const api = {
     /** commits what is staged, or every change when nothing is */
     commit: (root: string, message: string): Promise<void> => invoke('git_commit', { root, message }),
     push: (root: string): Promise<void> => invoke('git_push', { root }),
-    pull: (root: string): Promise<void> => invoke('git_pull', { root })
+    pull: (root: string): Promise<void> => invoke('git_pull', { root }),
+    /** a new worktree of the repo on `branch` (made when it doesn't exist), in <repo>/.claude/worktrees; its path */
+    worktreeAdd: (folder: string, branch: string): Promise<string> => invoke('git_worktree_add', { folder, branch }),
+    /** git refuses while the worktree has changes that aren't committed, unless `force` */
+    worktreeRemove: (path: string, force?: boolean): Promise<void> => invoke('git_worktree_remove', { path, force })
   },
   app: {
     settings: (): Promise<AppSettings> => invoke('app_settings'),

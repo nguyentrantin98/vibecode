@@ -1,10 +1,15 @@
 //! Terminals: one pseudo-console per chat / shell, streamed to the page through its own Channel.
+//!
+//! The consoles live in the PTY host (pty_host.zig), a small background copy of the app, so chats
+//! keep running while the app restarts; a terminal here is then only its proxy. When the host
+//! cannot be reached they run in this process, as they used to.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core.zig");
 const ipc = @import("ipc.zig");
 const m = @import("modules.zig");
+pub const host = @import("pty_host.zig");
 const Allocator = std.mem.Allocator;
 const c = if (core.is_windows) core.host.win.c else struct {};
 
@@ -14,13 +19,15 @@ pub const commands = .{
     .{ "pty_resize", pty_resize },
     .{ "pty_kill", pty_kill },
     .{ "pty_visible", pty_visible },
+    .{ "pty_alive", pty_alive },
     .{ "claude_detect", claude_detect },
     .{ "agents_detect", agents_detect },
 };
 
-/// The app is quitting.
+/// The app is quitting: the terminals in this process end with it, the ones in the PTY host
+/// keep running for the next start (quitting from the tray ends those too, see `killAll`).
 pub fn deinit() void {
-    killAll();
+    closeAll();
 }
 
 // ---------------- coding agents ----------------
@@ -181,12 +188,17 @@ const SpawnOptions = struct {
     kind: []const u8,
     agent: ?[]const u8 = null,
     claudeArgs: ?[]const []const u8 = null,
+    /// the agent runs on this machine over SSH (`user@server`); `cwd` is a folder there
+    host: ?[]const u8 = null,
     cols: u16,
     rows: u16,
+    /// a chat reopened after a restart: pick its terminal back up in the PTY host when it is
+    /// still running there (its screen comes back), else start it as usual
+    reattach: ?bool = null,
 };
 
 /// What the page's channel receives: `{kind:"data",data}` / `{kind:"exit",code}`.
-const PtyMsg = union(enum) {
+pub const PtyMsg = union(enum) {
     data: []const u8,
     exit: i32,
 
@@ -198,16 +210,30 @@ const PtyMsg = union(enum) {
     }
 };
 
-fn deliver(out: ipc.Channel, msg: PtyMsg) void {
+/// Where a terminal's output goes: the page's channel, or (in the PTY host) the host's own handler,
+/// which hands it on to the app. `release` is called once nothing more will be delivered.
+pub const Out = struct {
+    ch: ipc.Channel = .{ .id = 0 },
+    sink: ?*const fn (ctx: *anyopaque, msg: PtyMsg) void = null,
+    release: ?*const fn (ctx: *anyopaque) void = null,
+    ctx: *anyopaque = undefined,
+};
+
+fn deliver(out: Out, msg: PtyMsg) void {
+    if (out.sink) |f| return f(out.ctx, msg);
     // tests have no page: what it would have received is kept instead
-    if (builtin.is_test) return Page.receive(out.id, msg);
-    out.send(msg);
+    if (builtin.is_test) return Page.receive(out.ch.id, msg);
+    out.ch.send(msg);
 }
 
 const Session = struct {
     id: []u8,
-    out: ipc.Channel,
-    pty: Pty,
+    out: Out,
+    /// unused when the terminal lives in the PTY host
+    pty: Pty = undefined,
+    /// the terminal lives in the PTY host, known there by this tag: this is only its proxy
+    /// (output and the exit code come in through `remoteData` / `remoteExit`)
+    remote: ?u32 = null,
     mutex: core.Mutex = .{},
     /// output and the exit code, on their way from the reader and wait threads to the forwarder
     pending: std.ArrayList(u8) = .empty,
@@ -236,7 +262,7 @@ const Session = struct {
             // a paste arrives as many pieces: write what has queued up in one go
             std.mem.swap(std.ArrayList(u8), &data, &s.keys);
             s.mutex.unlock();
-            const ok = s.pty.write(data.items);
+            const ok = if (s.remote) |tag| host.write(tag, data.items) else s.pty.write(data.items);
             data.clearRetainingCapacity();
             if (!ok) {
                 s.mutex.lock();
@@ -320,7 +346,7 @@ const Session = struct {
     }
 
     /// Sends what has gathered, except a UTF-8 sequence that was cut in half: kept for the next round.
-    fn send(out: ipc.Channel, carry: *std.ArrayList(u8)) void {
+    fn send(out: Out, carry: *std.ArrayList(u8)) void {
         const cut = utf8Cut(carry.items);
         if (cut == 0) return;
         const piece = carry.items[0..cut];
@@ -362,8 +388,12 @@ var visible: std.StringHashMapUnmanaged(void) = .empty;
 var visible_mutex: core.Mutex = .{};
 /// sessions not freed yet (the ones in `sessions` and the ones being closed)
 var live: std.atomic.Value(u32) = .init(0);
+/// this process is the PTY host: there is no page to hide terminals, every one counts as on
+/// screen (the app gathers the output for its page itself)
+var host_mode = false;
 
 fn isVisible(id: []const u8) bool {
+    if (host_mode) return true;
     visible_mutex.lock();
     defer visible_mutex.unlock();
     return visible.contains(id);
@@ -406,10 +436,19 @@ fn dispose(s: *Session, end: End) void {
 /// Ends the process tree: the shell itself, then — by closing the console — everything attached
 /// to it. The session's threads all come to an end after this.
 fn shutdown(s: *Session, terminate: bool) void {
-    if (terminate) s.pty.kill();
-    s.pty.closeConsole();
+    if (s.remote) |tag| {
+        if (terminate) host.kill(tag);
+    } else {
+        if (terminate) s.pty.kill();
+        s.pty.closeConsole();
+    }
     // (also waits for `start` to have finished with the session)
     s.mutex.lock();
+    // a proxy hears of no exit once it is out of the table: its forwarder stops here
+    if (s.remote != null and s.exit == null) {
+        s.exit = -1;
+        s.cond.signal(core.io);
+    }
     s.closing = true;
     s.keys_cond.signal(core.io);
     s.mutex.unlock();
@@ -422,9 +461,10 @@ fn reap(s: *Session, from_forwarder: bool) void {
         }
         // the writer (first) is done. A console that is still waiting for the terminal's answer
         // about the cursor does not close until its input does, and the reader waits on that.
-        if (i == 0) s.pty.closeInput();
+        if (i == 0 and s.remote == null) s.pty.closeInput();
     }
-    s.pty.close();
+    if (s.remote == null) s.pty.close();
+    if (s.out.release) |f| f(s.out.ctx);
     s.pending.deinit(core.gpa);
     s.keys.deinit(core.gpa);
     core.gpa.free(s.id);
@@ -448,14 +488,50 @@ fn quoteArg(a: Allocator, arg: []const u8) ![]const u8 {
     return out.items;
 }
 
+/// POSIX-shell-safe argument (for the command line run on another machine).
+fn quotePosix(a: Allocator, arg: []const u8) ![]const u8 {
+    const plain = arg.len > 0 and for (arg) |ch| {
+        if (!std.ascii.isAlphanumeric(ch) and std.mem.indexOfScalar(u8, "_-./:=@,+", ch) == null) break false;
+    } else true;
+    if (plain) return arg;
+    var out: std.ArrayList(u8) = .empty;
+    try out.append(a, '\'');
+    for (arg) |ch| {
+        if (ch == '\'') try out.appendSlice(a, "'\\''") else try out.append(a, ch);
+    }
+    try out.append(a, '\'');
+    return out.items;
+}
+
+/// What runs on the other machine: into `cwd` (`~` / `~/x` from the home folder there), then the agent.
+fn remoteLine(a: Allocator, cwd: []const u8, cmd: []const u8, args: []const []const u8) ![]const u8 {
+    var line: std.ArrayList(u8) = .empty;
+    if (std.mem.eql(u8, cwd, "~")) {
+        try line.appendSlice(a, "cd ~");
+    } else if (std.mem.startsWith(u8, cwd, "~/")) {
+        try line.print(a, "cd ~/{s}", .{try quotePosix(a, cwd[2..])});
+    } else {
+        try line.print(a, "cd {s}", .{try quotePosix(a, cwd)});
+    }
+    try line.print(a, " && {s}", .{try quotePosix(a, cmd)});
+    for (args) |arg| try line.print(a, " {s}", .{try quotePosix(a, arg)});
+    return line.items;
+}
+
 /// The shell's command line for a terminal. `mcp_config`: the chat's `--mcp-config` file.
 fn shellArgs(a: Allocator, shell: []const u8, o: SpawnOptions, mcp_config: ?[]const u8) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.append(a, shell);
     if (std.mem.eql(u8, o.kind, "claude")) {
         var line: std.ArrayList(u8) = .empty;
-        try line.appendSlice(a, try quoteArg(a, agentCmd(o.agent)));
-        for (o.claudeArgs orelse &.{}) |arg| try line.print(a, " {s}", .{try quoteArg(a, arg)});
+        if (o.host) |machine| {
+            // on another machine: `ssh -t` gives the agent a terminal there
+            const remote = try remoteLine(a, o.cwd, agentCmd(o.agent), o.claudeArgs orelse &.{});
+            try line.print(a, "ssh -t {s} {s}", .{ try quoteArg(a, machine), try quoteArg(a, remote) });
+        } else {
+            try line.appendSlice(a, try quoteArg(a, agentCmd(o.agent)));
+            for (o.claudeArgs orelse &.{}) |arg| try line.print(a, " {s}", .{try quoteArg(a, arg)});
+        }
         // the chat's own Web tab, database and Zalo as MCP tools (Claude only); last, because
         // --mcp-config takes several values
         if (mcp_config) |cfg| try line.print(a, " --mcp-config {s}", .{try quoteArg(a, cfg)});
@@ -476,12 +552,15 @@ fn pty_spawn(call: *ipc.Call, args: struct { opts: SpawnOptions, out: ipc.Channe
     const a = call.arena;
     const o = args.opts;
     kill(o.id);
+    // still running in the PTY host since before the app restarted: pick it back up
+    if ((o.reattach orelse false) and startRemote(a, o.id, null, "", null, o.cols, o.rows, .{ .ch = args.out }, null)) return;
 
-    const claude = std.mem.eql(u8, o.kind, "claude") and std.mem.eql(u8, agentCmd(o.agent), "claude");
+    // (on another machine: the app's tools and API key stay here)
+    const claude = std.mem.eql(u8, o.kind, "claude") and std.mem.eql(u8, agentCmd(o.agent), "claude") and o.host == null;
     const mcp_config: ?[]const u8 = if (claude and @hasDecl(m.mcp, "configFor")) m.mcp.configFor(a, o.id) else null;
     const argv = try shellArgs(a, defaultShell(), o, mcp_config);
     // Claude Code keys folder trust by the exact path (`E:/x` ≠ `E:\x`): hand it the native form
-    const cwd = if (core.is_windows) try std.mem.replaceOwned(u8, a, o.cwd, "/", "\\") else o.cwd;
+    const cwd = if (o.host != null) core.home() else if (core.is_windows) try std.mem.replaceOwned(u8, a, o.cwd, "/", "\\") else o.cwd;
     var env = try core.cleanEnv(a);
     try env.put("TERM", "xterm-256color");
     try env.put("COLORTERM", "truecolor");
@@ -490,19 +569,36 @@ fn pty_spawn(call: *ipc.Call, args: struct { opts: SpawnOptions, out: ipc.Channe
     if (claude and @hasDecl(m.appcmds, "claudeApiKey")) if (m.appcmds.claudeApiKey(a, &env)) |key| try env.put("ANTHROPIC_API_KEY", key);
 
     var fail: core.Fail = .{};
-    start(a, o.id, argv, cwd, &env, o.cols, o.rows, args.out, &fail) catch |e| return call.failMsg(fail.text(e));
+    const cmd = try commandLine(a, argv);
+    // in the PTY host, so it outlives the app; in this process when the host is not there
+    var host_fail: core.Fail = .{};
+    if (startRemote(a, o.id, cmd, cwd, &env, o.cols, o.rows, .{ .ch = args.out }, &host_fail)) return;
+    if (host_fail.msg.len > 0) std.log.warn("PTY host: {s}", .{host_fail.msg});
+    startWith(a, o.id, cmd, cwd, &env, o.cols, o.rows, .{ .ch = args.out }, &fail) catch |e| return call.failMsg(fail.text(e));
 }
 
 /// Starts `argv` in a pseudo-console of its own and streams it to `out` until it exits or is killed.
 fn start(a: Allocator, id: []const u8, argv: []const []const u8, cwd: []const u8, env: *const std.process.Environ.Map, cols: u16, rows: u16, out: ipc.Channel, fail: *core.Fail) !void {
+    return startWith(a, id, try commandLine(a, argv), cwd, env, cols, rows, .{ .ch = out }, fail);
+}
+
+/// `start` with the command line already made (the PTY host gets it so from the app).
+pub fn startWith(a: Allocator, id: []const u8, cmd: CommandLine, cwd: []const u8, env: *const std.process.Environ.Map, cols: u16, rows: u16, out: Out, fail: *core.Fail) !void {
     const s = try core.gpa.create(Session);
     errdefer core.gpa.destroy(s);
     const own_id = try core.gpa.dupe(u8, id);
     errdefer core.gpa.free(own_id);
-    s.* = .{ .id = own_id, .out = out, .pty = try Pty.spawn(a, argv, cwd, env, cols, rows, fail) };
+    s.* = .{ .id = own_id, .out = out, .pty = try Pty.spawn(a, cmd, cwd, env, cols, rows, fail) };
     // from here on the session is closed with `dispose`
     _ = live.fetchAdd(1, .monotonic);
+    if (try register(s)) return;
+    return fail.set(a, "could not start the terminal (out of memory or threads)", .{});
+}
 
+/// Puts a new session in the table (in place of one with the same id) and starts its threads; false
+/// (the session disposed of) when they could not all start.
+fn register(s: *Session) !bool {
+    const id = s.id;
     mutex.lock();
     const old = if (sessions.fetchRemove(id)) |kv| kv.value else null;
     const added = sessions.put(core.gpa, s.id, s);
@@ -512,17 +608,84 @@ fn start(a: Allocator, id: []const u8, argv: []const []const u8, cwd: []const u8
     if (old) |other| core.spawn(dispose, .{ other, .killed });
     var ok = if (added) |_| true else |_| false;
     inline for (Session.loops, 0..) |loop, i| {
-        if (ok) {
+        // a proxy has no console to read or wait on: the host sends its output and exit code
+        const needed = s.remote == null or i == 0 or i == Session.forwarder;
+        if (ok and needed) {
             // (std's default is 16 MB of stack per thread, committed up front on Windows)
             if (std.Thread.spawn(.{ .stack_size = 1 << 20 }, loop, .{s})) |t| s.threads[i] = t else |_| ok = false;
         }
     }
     s.mutex.unlock();
-    if (ok) return;
+    if (ok) return true;
     if (added) |_| {
         if (take(id, s) != null) dispose(s, .killed);
     } else |_| dispose(s, .killed);
-    return fail.set(a, "could not start the terminal (out of memory or threads)", .{});
+    return false;
+}
+
+/// The terminal in the PTY host: a new one there (`cmd` given), or the one that is already running
+/// under `id` (`cmd` null), and its proxy here. False when the host is not there or did not take it.
+fn startRemote(a: Allocator, id: []const u8, cmd: ?CommandLine, cwd: []const u8, env: ?*const std.process.Environ.Map, cols: u16, rows: u16, out: Out, fail: ?*core.Fail) bool {
+    if (!core.is_windows or builtin.is_test) return false;
+    const link = host.connect(a, fail) orelse return false;
+    const tag = link.newTag();
+    const s = core.gpa.create(Session) catch return false;
+    const own_id = core.gpa.dupe(u8, id) catch {
+        core.gpa.destroy(s);
+        return false;
+    };
+    s.* = .{ .id = own_id, .out = out, .remote = tag };
+    _ = live.fetchAdd(1, .monotonic);
+    // in the table before the host is asked: its output can follow its answer at once
+    if (!(register(s) catch false)) return false;
+    const ok = if (cmd) |line|
+        link.spawn(a, tag, id, line, cwd, env.?, cols, rows, fail)
+    else
+        link.attach(a, tag, id, cols, rows);
+    if (ok) return true;
+    // not taken (nothing to kill there): the proxy goes quietly, out of the table first so that
+    // its forwarder tells the page nothing
+    const x = take(id, s) orelse return false;
+    x.mutex.lock();
+    x.exit = -1;
+    x.cond.signal(core.io);
+    x.mutex.unlock();
+    core.spawn(dispose, .{ x, .dead });
+    return false;
+}
+
+/// Output of a terminal in the PTY host, for its proxy.
+pub fn remoteData(tag: u32, data: []const u8) void {
+    mutex.lock();
+    defer mutex.unlock();
+    const s = byTag(tag) orelse return;
+    s.mutex.lock();
+    s.pending.appendSlice(core.gpa, data) catch {};
+    s.cond.signal(core.io);
+    s.mutex.unlock();
+}
+
+/// A terminal in the PTY host ended (`code`), or the host is gone (null tag: all of them, -1).
+pub fn remoteExit(tag: ?u32, code: i32) void {
+    mutex.lock();
+    defer mutex.unlock();
+    var it = sessions.valueIterator();
+    while (it.next()) |p| {
+        const s = p.*;
+        const t = s.remote orelse continue;
+        if (tag != null and tag.? != t) continue;
+        s.mutex.lock();
+        if (s.exit == null) s.exit = code;
+        s.cond.signal(core.io);
+        s.mutex.unlock();
+    }
+}
+
+/// With `mutex` held.
+fn byTag(tag: u32) ?*Session {
+    var it = sessions.valueIterator();
+    while (it.next()) |p| if (p.*.remote == tag) return p.*;
+    return null;
 }
 
 /// false when there is no live process for this id (it died without us hearing about it).
@@ -560,7 +723,16 @@ fn pty_resize(_: *ipc.Call, a: struct { id: []const u8, cols: u16, rows: u16 }) 
     // worker threads)
     mutex.lock();
     defer mutex.unlock();
-    if (sessions.get(a.id)) |s| s.pty.resize(a.cols, a.rows);
+    if (sessions.get(a.id)) |s| {
+        if (s.remote) |tag| host.resize(tag, a.cols, a.rows) else s.pty.resize(a.cols, a.rows);
+    }
+}
+
+/// The ids of the terminals still running in the PTY host (the chats a restart can pick back up).
+fn pty_alive(call: *ipc.Call) ![]const []const u8 {
+    if (!core.is_windows) return &.{};
+    const link = host.connectExisting(call.arena) orelse return &.{};
+    return link.list(call.arena);
 }
 
 fn pty_visible(_: *ipc.Call, a: struct { id: []const u8, visible: bool }) !void {
@@ -582,8 +754,72 @@ fn kill(id: []const u8) void {
     if (take(id, null)) |s| core.spawn(dispose, .{ s, .killed });
 }
 
-/// The app is quitting: every terminal's processes end with it.
+/// Quitting for good (the tray's Quit): every terminal ends, the ones in the PTY host too.
 pub fn killAll() void {
+    if (core.is_windows and !builtin.is_test and !host_mode and !handed_over.load(.acquire)) host.killAll();
+    killHere();
+}
+
+/// `closeAll` left the chats to the next start (an update quits through the same `quit` as the
+/// tray does): they are not ended after all.
+var handed_over: std.atomic.Value(bool) = .init(false);
+
+/// The app is closing but its chats carry on (an update, a relaunch): the terminals in this process
+/// end, the ones in the PTY host stay there for the next start to pick up.
+pub fn closeAll() void {
+    handed_over.store(true, .release);
+    // the proxies first, out of the table: the page hears nothing of the host going away
+    while (true) {
+        mutex.lock();
+        var it = sessions.valueIterator();
+        const s = while (it.next()) |p| {
+            if (p.*.remote != null) break p.*;
+        } else null;
+        if (s) |x| {
+            _ = sessions.remove(x.id);
+            hide(x.id);
+        }
+        mutex.unlock();
+        dispose(s orelse break, .dead);
+    }
+    if (core.is_windows and !builtin.is_test) host.disconnect();
+    killHere();
+}
+
+// ---------------- what the PTY host uses ----------------
+
+/// This process is the PTY host (see `host_mode`).
+pub fn setHostMode() void {
+    host_mode = true;
+}
+
+pub fn killId(id: []const u8) void {
+    kill(id);
+}
+
+pub fn writeId(id: []const u8, data: []const u8) bool {
+    return write(id, data);
+}
+
+pub fn resizeId(id: []const u8, cols: u16, rows: u16) void {
+    mutex.lock();
+    defer mutex.unlock();
+    if (sessions.get(id)) |s| s.pty.resize(cols, rows);
+}
+
+pub fn isAlive(id: []const u8) bool {
+    mutex.lock();
+    defer mutex.unlock();
+    return sessions.contains(id);
+}
+
+pub fn count() usize {
+    mutex.lock();
+    defer mutex.unlock();
+    return sessions.count();
+}
+
+fn killHere() void {
     while (true) {
         mutex.lock();
         var it = sessions.iterator();
@@ -619,7 +855,7 @@ const Pty = struct {
         return .{ .X = @intCast(std.math.clamp(cols, 2, 32767)), .Y = @intCast(std.math.clamp(rows, 2, 32767)) };
     }
 
-    fn spawn(a: Allocator, argv: []const []const u8, cwd: []const u8, env: *const std.process.Environ.Map, cols: u16, rows: u16, fail: *core.Fail) !Pty {
+    fn spawn(a: Allocator, cmd: CommandLine, cwd: []const u8, env: *const std.process.Environ.Map, cols: u16, rows: u16, fail: *core.Fail) !Pty {
         if (!core.is_windows) return fail.set(a, "terminals are not available on this system yet", .{});
         var in_read: c.HANDLE = null;
         var in_write: c.HANDLE = null;
@@ -660,7 +896,6 @@ const Pty = struct {
         si.StartupInfo.hStdError = c.INVALID_HANDLE_VALUE;
         si.lpAttributeList = attrs;
 
-        const cmd = try commandLine(a, argv);
         const app: ?[*:0]const u16 = if (cmd.app) |p| (try core.wide(a, p)).ptr else null;
         const line = try core.wide(a, cmd.line);
         // a folder that is gone: the user's home rather than no terminal
@@ -729,7 +964,7 @@ const Pty = struct {
     }
 };
 
-const CommandLine = struct {
+pub const CommandLine = struct {
     /// the program CreateProcessW starts; null: Windows finds it from the first word of `line`
     app: ?[]const u8,
     line: []const u8,
@@ -1006,6 +1241,17 @@ test "the shell's command line" {
     argv = try shellArgs(a, "pwsh.exe", o, null);
     try testing.expectEqual(2, argv.len);
     try testing.expectEqualStrings(if (win) "-NoLogo" else "-l", argv[1]);
+
+    // on another machine: ssh, then the agent in the folder there, quoted for its shell
+    var r = base;
+    r.host = "me@box";
+    r.cwd = "/srv/my app";
+    r.claudeArgs = &.{ "--name", "it's" };
+    argv = try shellArgs(a, "pwsh.exe", r, null);
+    const remote = "ssh -t 'me@box' 'cd ''/srv/my app'' && claude --name ''it''\\''''s'''";
+    try testing.expectEqualStrings(if (win) remote else remote ++ "; exec pwsh.exe", argv[argv.len - 1]);
+    try testing.expectEqualStrings("cd ~ && codex", try remoteLine(a, "~", "codex", &.{}));
+    try testing.expectEqualStrings("cd ~/'a b' && codex resume", try remoteLine(a, "~/a b", "codex", &.{"resume"}));
 }
 
 test "a UTF-8 sequence cut in half waits for its other half" {
@@ -1030,10 +1276,10 @@ test "a UTF-8 sequence cut in half waits for its other half" {
     var carry: std.ArrayList(u8) = .empty;
     defer carry.deinit(testing.allocator);
     try carry.appendSlice(testing.allocator, "vi\xe1\xbb");
-    Session.send(.{ .id = 1 }, &carry);
+    Session.send(.{ .ch = .{ .id = 1 } }, &carry);
     try testing.expectEqualStrings("\xe1\xbb", carry.items);
     try carry.appendSlice(testing.allocator, "\x87t \xff!");
-    Session.send(.{ .id = 1 }, &carry);
+    Session.send(.{ .ch = .{ .id = 1 } }, &carry);
     try testing.expectEqual(0, carry.items.len);
     try testing.expectEqualStrings("việt \u{FFFD}!", Page.text.items);
 }

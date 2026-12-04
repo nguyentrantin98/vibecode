@@ -26,6 +26,12 @@ export interface Chat {
   permissionMode?: string
   /** Claude may see and drive the other apps on the desktop (vibe-desktop); new chats keep the last choice */
   desktop?: boolean
+  /** the machine the agent runs on, over SSH (`user@server`): `cwd` is a folder there */
+  host?: string
+  /** a shell split under the agent in the chat's column: its terminal id */
+  split?: string
+  /** the column fills the whole chat area (the others are hidden) */
+  zoomed?: boolean
 }
 
 export interface ShellTab {

@@ -20,6 +20,8 @@ pub const commands = .{
     .{ "git_commit", git_commit },
     .{ "git_push", git_push },
     .{ "git_pull", git_pull },
+    .{ "git_worktree_add", git_worktree_add },
+    .{ "git_worktree_remove", git_worktree_remove },
 };
 
 const whitespace = " \t\r\n\x0b\x0c";
@@ -280,6 +282,78 @@ fn git_original(c: *ipc.Call, a: struct { root: []const u8, rel: []const u8 }) !
 
 fn git_init(c: *ipc.Call, a: struct { folder: []const u8 }) !void {
     _ = try git(c, a.folder, &.{"init"});
+}
+
+// ---------------- worktrees ----------------
+
+/// The main checkout of the repo `folder` is in (also from inside one of its worktrees), and its
+/// shared .git folder (with the system's own separators: git prints `C:/x` on Windows).
+fn mainRepo(c: *ipc.Call, folder: []const u8) !struct { root: []const u8, common: []const u8 } {
+    const out = try git(c, folder, &.{ "rev-parse", "--path-format=absolute", "--git-common-dir" });
+    const trimmed = std.mem.trim(u8, out, whitespace);
+    const common = if (core.is_windows) try std.mem.replaceOwned(u8, c.arena, trimmed, "/", "\\") else trimmed;
+    const root = std.fs.path.dirname(common) orelse return c.fail("{s}", .{settings.tr("not inside a git repository", "không nằm trong kho git")});
+    return .{ .root = root, .common = common };
+}
+
+/// A folder name for a branch: `feat/login` → `feat-login`.
+fn worktreeName(a: Allocator, branch: []const u8) ![]u8 {
+    const name = try a.dupe(u8, branch);
+    for (name) |*ch| {
+        if (std.mem.indexOfScalar(u8, "/\\:*?\"<>| ", ch.*) != null) ch.* = '-';
+    }
+    return name;
+}
+
+/// A new worktree of `folder`'s repo on branch `branch` (made from HEAD when it does not exist yet),
+/// in `<repo>/.claude/worktrees/<branch>` like Claude Code's own `--worktree` (the chat list groups
+/// those under the repo); its path. That folder is kept out of the repo's own changes through
+/// .git/info/exclude, which is never committed.
+fn git_worktree_add(c: *ipc.Call, a: struct { folder: []const u8, branch: []const u8 }) ![]const u8 {
+    const branch = std.mem.trim(u8, a.branch, whitespace);
+    if (branch.len == 0) return c.fail("{s}", .{settings.tr("a branch name is needed", "cần tên nhánh")});
+    const repo = try mainRepo(c, a.folder);
+    const path = try std.fs.path.join(c.arena, &.{ repo.root, ".claude", "worktrees", try worktreeName(c.arena, branch) });
+    if (core.exists(path)) {
+        if (settings.vi()) return c.fail("đã có thư mục {s}", .{path});
+        return c.fail("{s} already exists", .{path});
+    }
+    excludeWorktrees(c.arena, repo.common);
+    const ref = try std.fmt.allocPrint(c.arena, "refs/heads/{s}", .{branch});
+    const known = if (git(c, repo.root, &.{ "rev-parse", "--verify", "--quiet", ref })) |_| true else |_| false;
+    if (known)
+        _ = try git(c, repo.root, &.{ "worktree", "add", path, branch })
+    else
+        _ = try git(c, repo.root, &.{ "worktree", "add", "-b", branch, path });
+    return path;
+}
+
+/// Adds `.claude/worktrees/` to the repo's local ignore list, once.
+fn excludeWorktrees(a: Allocator, common: []const u8) void {
+    const line = "/.claude/worktrees/";
+    const file = std.fs.path.join(a, &.{ common, "info", "exclude" }) catch return;
+    const old = core.readFileAlloc(a, file, 1 << 20) catch "";
+    if (hasLine(old, line)) return;
+    const sep: []const u8 = if (old.len == 0 or old[old.len - 1] == '\n') "" else "\n";
+    const new = std.mem.concat(a, u8, &.{ old, sep, line, "\n" }) catch return;
+    if (std.fs.path.dirname(file)) |dir| core.makePath(dir) catch {};
+    core.writeFile(file, new) catch {};
+}
+
+fn hasLine(text: []const u8, line: []const u8) bool {
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |l| if (std.mem.eql(u8, std.mem.trim(u8, l, whitespace), line)) return true;
+    return false;
+}
+
+/// Removes the worktree at `path` (its branch stays). Git refuses while it holds changes that are
+/// not committed, unless `force`.
+fn git_worktree_remove(c: *ipc.Call, a: struct { path: []const u8, force: bool = false }) !void {
+    const repo = try mainRepo(c, a.path);
+    if (a.force)
+        _ = try git(c, repo.root, &.{ "worktree", "remove", "--force", a.path })
+    else
+        _ = try git(c, repo.root, &.{ "worktree", "remove", a.path });
 }
 
 fn git_show(c: *ipc.Call, a: struct { root: []const u8, rev: []const u8, rel: []const u8 }) ![]const u8 {
@@ -707,4 +781,49 @@ test "push and pull against a local remote" {
     const branches = try git_branches(c, .{ .root = clone });
     try testing.expectEqual(1, branches.len);
     try testing.expect(branches[0].current);
+}
+
+test "worktree folder names" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    try testing.expectEqualStrings("feat-login-x", try worktreeName(arena.allocator(), "feat/login x"));
+    try testing.expect(hasLine("a\r\n/.claude/worktrees/\r\n", "/.claude/worktrees/"));
+    try testing.expect(!hasLine("/.claude/worktrees/x\n", "/.claude/worktrees/"));
+}
+
+test "a worktree on a new branch, made and removed" {
+    try testInit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (core.which(a, "git") == null) return error.SkipZigTest;
+    var call: ipc.Call = .{ .arena = a, .cmd = "", .body = "", .headers = &.{}, .webview = "main" };
+    const c = &call;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    try git_init(c, .{ .folder = dir });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "one\n" });
+    try git_commit(c, .{ .root = dir, .message = "first" });
+
+    const path = try git_worktree_add(c, .{ .folder = dir, .branch = "feat/x" });
+    try testing.expect(std.mem.endsWith(u8, path, "worktrees" ++ std.fs.path.sep_str ++ "feat-x"));
+    try testing.expect(core.isFile(try std.fs.path.join(a, &.{ path, "a.txt" })));
+    const inside = try git_state(c, .{ .folder = path });
+    try testing.expectEqualStrings("feat/x", inside.branch.?);
+    // the worktree folder is not a change of the main checkout
+    try testing.expectEqual(0, (try git_state(c, .{ .folder = dir })).files.len);
+    // made from inside the worktree: still next to it, under the main checkout
+    const second = try git_worktree_add(c, .{ .folder = path, .branch = "other" });
+    try testing.expect(std.mem.endsWith(u8, second, "worktrees" ++ std.fs.path.sep_str ++ "other"));
+    try testing.expectError(error.Failed, git_worktree_add(c, .{ .folder = dir, .branch = "feat/x" }));
+
+    // a change in it: refused, unless forced
+    try core.writeFile(try std.fs.path.join(a, &.{ path, "a.txt" }), "two\n");
+    try testing.expectError(error.Failed, git_worktree_remove(c, .{ .path = path }));
+    try git_worktree_remove(c, .{ .path = path, .force = true });
+    try testing.expect(!core.exists(path));
+    try git_worktree_remove(c, .{ .path = second });
 }

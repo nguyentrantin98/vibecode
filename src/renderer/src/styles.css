@@ -5743,6 +5743,31 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   overflow-x: auto;
   overflow-y: hidden;
 }
+/* the agent's terminal, and the shell split under it */
+.chat-split {
+  flex: 1;
+  min-height: 0;
+}
+.chat-split > [data-panel] {
+  display: flex;
+  flex-direction: column;
+}
+.chat-split > [data-panel] > .term-frame {
+  flex: 1;
+}
+/* a hairline between them, grabbed a few pixels either side */
+.chat-split > .resize-handle.v {
+  height: 1px;
+  background: var(--border);
+}
+.chat-split > .resize-handle.v::after {
+  inset: -3px 0;
+  height: auto;
+}
+/* another chat is zoomed */
+.chat-col.zoomed-away {
+  display: none;
+}
 /* a pane on the canvas; the one you work in is outlined in the accent */
 .chat-col {
   flex: 1 1 0;
