@@ -81,8 +81,8 @@ export function FolderIcon({ open, size = 15 }: { open: boolean; size?: number }
   return <Icon size={size} color={open ? '#5aa9ff' : '#8e8e93'} strokeWidth={1.8} className="file-icon" />
 }
 
-export function StatusDot({ status, attention }: { status: ChatStatus; attention?: boolean }): React.JSX.Element {
-  return <span className={`status-dot s-${status}${attention ? ' attention' : ''}`} />
+export function StatusDot({ status, attention, asking }: { status: ChatStatus; attention?: boolean; asking?: boolean }): React.JSX.Element {
+  return <span className={`status-dot s-${status}${asking ? ' asking' : attention ? ' attention' : ''}`} />
 }
 
 export function Logo({ size = 22 }: { size?: number }): React.JSX.Element {

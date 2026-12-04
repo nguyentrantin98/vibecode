@@ -27,7 +27,7 @@ import {
   toggleDesktop,
   setClaudeApiKey
 } from '../actions'
-import { attachTerm, detachTerm, fitTerm, focusTerm, menuShown, writeToTerm } from '../terminals'
+import { attachTerm, detachTerm, fitTerm, focusTerm, writeToTerm } from '../terminals'
 import { Logo, StatusDot, statusText } from './icons'
 import { ChatImages, useChatImages } from './ChatImages'
 import { ChatTasks, useChatTasks } from './ChatTasks'
@@ -224,15 +224,10 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
   const toggleTab = (to: 'images' | 'files' | 'tasks'): void => (tab === to ? backToView() : leaveTerminal(to))
 
   // Claude waits on a numbered choice (permission prompt, plan approval…): only its terminal can answer, so show it
+  const asking = !!chat?.asking
   useEffect(() => {
-    let shown = menuShown(id)
-    const i = setInterval(() => {
-      const now = menuShown(id)
-      if (now && !shown) setTab('terminal')
-      shown = now
-    }, 700)
-    return () => clearInterval(i)
-  }, [id])
+    if (asking) setTab('terminal')
+  }, [asking])
   useEnterAnimation(termFrame, id)
   // picked with Alt+1…9 or from the sidebar: scroll its column into view
   useEffect(() => {
@@ -276,7 +271,7 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
   return (
     <div
       ref={col}
-      className={`chat-col${active ? ' active' : ''}${dragging === id ? ' dragging' : ''}${dropHere ? ' drop' : ''}`}
+      className={`chat-col${active ? ' active' : ''}${asking ? ' asking' : ''}${dragging === id ? ' dragging' : ''}${dropHere ? ' drop' : ''}`}
       onMouseDownCapture={() => !active && selectChat(id, false)}
       onDragOver={(e) => {
         if (!dragging || dragging === id) return
@@ -307,8 +302,8 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
         >
           <GripVertical size={13} />
         </span>
-        <span className="chat-col-dot" title={statusText(chat.status, t)}>
-          <StatusDot status={chat.status} attention={chat.attention} />
+        <span className="chat-col-dot" title={asking ? t('Needs your answer', 'Cần bạn trả lời') : statusText(chat.status, t)}>
+          <StatusDot status={chat.status} attention={chat.attention} asking={asking} />
         </span>
         <span className="chat-col-project" title={t(`Project: ${chat.cwd}`, `Dự án: ${chat.cwd}`)}>
           {project}

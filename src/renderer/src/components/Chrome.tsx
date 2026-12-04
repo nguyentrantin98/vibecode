@@ -24,7 +24,7 @@ import {
   SquareTerminal
 } from 'lucide-react'
 import { basename, useStore } from '../store'
-import { defaultAgent, installedAgents, openFile, openFolder, openSession, setDefaultAgent, toggleBottom, toggleTheme } from '../actions'
+import { defaultAgent, installedAgents, openFile, openFolder, openSession, selectChat, setDefaultAgent, toggleBottom, toggleTheme } from '../actions'
 import { AGENTS, agentDef } from '../../../shared/agents'
 import { languageOf } from '../fileModelsLite'
 import { FileIcon, Logo } from './icons'
@@ -309,6 +309,7 @@ export function ActivityBar(): React.JSX.Element {
   const bottom = useStore((s) => s.bottomOpen)
   const hasRoot = useStore((s) => !!s.root)
   const attention = useStore((s) => s.chats.filter((c) => c.attention).length)
+  const asking = useStore((s) => s.chats.filter((c) => c.asking).length)
   const working = useStore((s) => s.chats.some((c) => c.status === 'working'))
   const t = useT()
 
@@ -320,7 +321,7 @@ export function ActivityBar(): React.JSX.Element {
         onClick={() => useStore.setState((s) => ({ sidebarOpen: !s.sidebarOpen, sidebarView: 'chats' }))}
       >
         <MessagesSquare size={19} strokeWidth={1.7} />
-        {attention > 0 ? <span className="badge accent">{attention}</span> : working ? <span className="badge-pulse" /> : null}
+        {asking > 0 ? <span className="badge warn">{asking}</span> : attention > 0 ? <span className="badge accent">{attention}</span> : working ? <span className="badge-pulse" /> : null}
       </button>
       <FolderSwitch />
       {hasRoot && (
@@ -424,6 +425,7 @@ export function StatusBar(): React.JSX.Element {
   const claude = useStore((s) => s.claude)
   const working = useStore((s) => s.chats.filter((c) => c.status === 'working').length)
   const total = useStore((s) => s.chats.length)
+  const asking = useStore((s) => s.chats.filter((c) => c.asking).length)
   const tab = useStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   const t = useT()
 
@@ -443,11 +445,22 @@ export function StatusBar(): React.JSX.Element {
             {working > 0 ? t(`${working} working`, `${working} đang chạy`) : t(`${total} chat${total > 1 ? 's' : ''}`, `${total} chat`)}
           </button>
         )}
+        {asking > 0 && (
+          <button
+            className="sb-item warn"
+            title={t('A chat is waiting on your answer: go to it', 'Có chat đang chờ bạn trả lời: mở nó')}
+            onClick={() => {
+              const c = useStore.getState().chats.find((x) => x.asking)
+              if (c) selectChat(c.id)
+            }}
+          >
+            <CircleAlert size={12} /> {t(`${asking} need${asking > 1 ? '' : 's'} you`, `${asking} cần bạn`)}
+          </button>
+        )}
       </div>
       <UsageMeters />
       <div className="statusbar-right">
         {tab && <span className="sb-item">{languageOf(tab.path)}</span>}
-        {tab && <span className="sb-item">UTF-8</span>}
         <RemoteButton />
         {claude && <AgentPicker />}
       </div>

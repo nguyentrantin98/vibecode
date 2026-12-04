@@ -13,6 +13,8 @@ export interface Chat {
   status: ChatStatus
   /** finished work while you were looking elsewhere */
   attention: boolean
+  /** waiting on your answer: a numbered choice is up (permission prompt, plan approval…) */
+  asking: boolean
   createdAt: number
   /** coding agent this chat runs — undefined = Claude Code */
   agent?: AgentId

@@ -152,10 +152,11 @@ const RecentRow = memo(function RecentRow(props: {
   chatId?: string
   status?: Chat['status']
   attention?: boolean
+  asking?: boolean
   session?: SessionInfo
   active: boolean
 }): React.JSX.Element {
-  const { title, project, updated, chatId, status, attention, session, active } = props
+  const { title, project, updated, chatId, status, attention, asking, session, active } = props
   const t = useT()
   return (
     <div
@@ -164,9 +165,9 @@ const RecentRow = memo(function RecentRow(props: {
       onContextMenu={(e) => chatMenu(e, { chatId, session }, 'recent')}
       title={`${title}\n${project} · ${new Date(updated).toLocaleString(t('en-US', 'vi-VN'))}`}
     >
-      {status ? <StatusDot status={status} attention={attention} /> : <span className="sess-bullet" />}
+      {status ? <StatusDot status={status} attention={attention} asking={asking} /> : <span className="sess-bullet" />}
       <ChatTitle place="recent" chatId={chatId} title={title} />
-      <span className="sess-time"><Ago t={updated} /></span>
+      {asking ? <span className="needs-you">{t('Needs you', 'Cần bạn')}</span> : <span className="sess-time"><Ago t={updated} /></span>}
     </div>
   )
 })
@@ -176,7 +177,7 @@ const RecentRow = memo(function RecentRow(props: {
 function recentItems(projects: ProjectGroup[], chats: Chat[]): RecentItem[] {
   const sessions = new Map(projects.flatMap((g) => g.sessions.map((s) => [s.id, s] as const)))
   return chats
-    .filter((c) => c.status === 'working' || c.attention)
+    .filter((c) => c.status === 'working' || c.attention || c.asking)
     .map((c) => {
       const s = c.sessionId ? sessions.get(c.sessionId) : undefined
       return { key: c.id, title: c.pinnedTitle ? c.title : s?.title || c.title, project: basename(c.cwd), updated: s?.updated ?? c.createdAt, chat: c, session: s }
@@ -294,6 +295,7 @@ function ProjectsTree(): React.JSX.Element {
               chatId={it.chat?.id}
               status={it.chat?.status}
               attention={it.chat?.attention}
+              asking={it.chat?.asking}
               session={it.session}
               active={!!it.chat && it.chat.id === activeChatId}
             />
@@ -334,14 +336,14 @@ function ProjectsTree(): React.JSX.Element {
                 onContextMenu={(e) => chatMenu(e, { chatId: c.id }, 'tree')}
                 title={`${c.title}\n${agentDef(c.agent).label} · ${c.cwd}`}
               >
-                <StatusDot status={c.status} attention={c.attention} />
+                <StatusDot status={c.status} attention={c.attention} asking={c.asking} />
                 <ChatTitle place="tree" chatId={c.id} title={c.title} />
                 <span className="sess-time">{agentDef(c.agent).id === 'claude' ? <Ago t={c.createdAt} /> : agentDef(c.agent).label}</span>
               </div>
             ))}
             {shown.map((s) => {
               const live = liveBySession.get(s.id)
-              return <SessRow key={s.id} s={s} active={activeSession === s.id} status={live?.status} attention={live?.attention} />
+              return <SessRow key={s.id} s={s} active={activeSession === s.id} status={live?.status} attention={live?.attention} asking={live?.asking} />
             })}
             {!needle && g.sessions.length > PAGE && (
               <button className="sess-more" onClick={() => flip(setMore, g.key)}>
@@ -360,8 +362,8 @@ function ProjectsTree(): React.JSX.Element {
  * One conversation under its project. Memoized: the tree re-renders on every sessions ping while a
  * chat works; rows whose session object loadSessions kept (unchanged) skip it.
  */
-const SessRow = memo(function SessRow(props: { s: SessionInfo; active: boolean; status?: Chat['status']; attention?: boolean }): React.JSX.Element {
-  const { s, active, status, attention } = props
+const SessRow = memo(function SessRow(props: { s: SessionInfo; active: boolean; status?: Chat['status']; attention?: boolean; asking?: boolean }): React.JSX.Element {
+  const { s, active, status, attention, asking } = props
   const t = useT()
   // primitives only: this row re-renders when they change, not on every chat update
   const liveId = useStore((st) => st.chats.find((c) => c.sessionId === s.id)?.id)
@@ -376,7 +378,7 @@ const SessRow = memo(function SessRow(props: { s: SessionInfo; active: boolean; 
       onContextMenu={(e) => chatMenu(e, { session: s }, 'tree')}
       title={`${s.title}\n${s.cwd}\n${t('Updated', 'Cập nhật')} ${new Date(s.updated).toLocaleString(t('en-US', 'vi-VN'))}`}
     >
-      {status ? <StatusDot status={status} attention={attention} /> : <span className="sess-bullet" />}
+      {status ? <StatusDot status={status} attention={attention} asking={asking} /> : <span className="sess-bullet" />}
       <ChatTitle place="tree" chatId={liveId} title={pinned ?? s.title} />
       {s.agent && <span className="sess-agent">{agentDef(s.agent).label}</span>}
       <span className="sess-time"><Ago t={s.updated} /></span>

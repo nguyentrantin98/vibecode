@@ -1,6 +1,6 @@
 import { clearAttachments } from './attachments'
 import { basename, uid, useStore, type Chat, type EditorTab, type WebTab } from './store'
-import { createTerm, disposeTerm, focusTerm, onTerminalEvents, readScreen, restartTerm, setTerminalClear, setTerminalTheme, writeToTerm, readScreenTail } from './terminals'
+import { createTerm, disposeTerm, focusTerm, menuShown, onTerminalEvents, readScreen, restartTerm, setTerminalClear, setTerminalTheme, writeToTerm, readScreenTail } from './terminals'
 import { disposeModel, hasUnsaved } from './fileModelsLite'
 import type { ClaudeApiKey, SessionInfo } from '../../shared/types'
 import { AGENTS, agentDef, type AgentId } from '../../shared/agents'
@@ -50,6 +50,11 @@ setInterval(() => {
     readStatus(id)
   }
 }, 100)
+
+/** Which chats wait on your answer: one look at every chat's screen, instead of a timer in each column. */
+setInterval(() => {
+  for (const c of st().chats) st().patchChat(c.id, { asking: c.status !== 'exited' && menuShown(c.id) })
+}, 700)
 
 /** Chats past Claude Code's startup prompts: their output is no longer scanned for them. */
 const settled = new Set<string>()
@@ -542,6 +547,7 @@ export function newChat(opts: NewChatOpts = {}): void {
     cwd,
     status: 'starting',
     attention: false,
+    asking: false,
     createdAt: Date.now(),
     claudeArgs: args,
     sessionId,
@@ -579,6 +585,7 @@ function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: b
     cwd,
     status: 'starting',
     attention: false,
+    asking: false,
     createdAt: Date.now(),
     agent: agentId,
     // set when the chat was opened from the agent's own history: the sidebar matches it by this id
