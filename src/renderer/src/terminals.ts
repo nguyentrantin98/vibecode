@@ -9,52 +9,52 @@ import { attachBlob, attachPaths, attachmentsOf, takeAttachments, type Attachmen
 import { tr } from './i18n'
 
 export const termTheme: ITheme = {
-  // macOS dark: the system palette on a graphite background (same as --bg-term in styles.css)
-  background: '#1c1c1e',
-  foreground: '#e5e5ea',
-  cursor: '#0a84ff',
-  cursorAccent: '#1c1c1e',
-  selectionBackground: '#0a84ff4d',
-  black: '#3a3a3c',
-  red: '#ff453a',
-  green: '#32d74b',
-  yellow: '#ffd60a',
-  blue: '#409cff',
-  magenta: '#bf5af2',
-  cyan: '#64d2ff',
-  white: '#d1d1d6',
-  brightBlack: '#8e8e93',
-  brightRed: '#ff6961',
-  brightGreen: '#5be37a',
-  brightYellow: '#ffe45c',
-  brightBlue: '#70b5ff',
-  brightMagenta: '#da8fff',
-  brightCyan: '#8be0ff',
-  brightWhite: '#ffffff'
+  // Herdr's terminal: muted pastels on the pane's charcoal (same as --bg-term in styles.css)
+  background: '#17191d',
+  foreground: '#d2d4d9',
+  cursor: '#96b2d7',
+  cursorAccent: '#17191d',
+  selectionBackground: '#96b2d74d',
+  black: '#2c2e31',
+  red: '#dc8c95',
+  green: '#a6bd91',
+  yellow: '#d8be87',
+  blue: '#96b2d7',
+  magenta: '#b5a2ce',
+  cyan: '#8cbdc3',
+  white: '#d2d4d9',
+  brightBlack: '#818793',
+  brightRed: '#e8a5ac',
+  brightGreen: '#b9cda6',
+  brightYellow: '#e5cf9f',
+  brightBlue: '#adc4e2',
+  brightMagenta: '#c6b7da',
+  brightCyan: '#a4cdd2',
+  brightWhite: '#f0f0f2'
 }
 
 export const termThemeLight: ITheme = {
-  background: '#fbfbfd',
-  foreground: '#1d1d1f',
-  cursor: '#007aff',
-  cursorAccent: '#fbfbfd',
-  selectionBackground: '#007aff33',
-  black: '#1d1d1f',
-  red: '#d70015',
-  green: '#248a3d',
-  yellow: '#a05a00',
-  blue: '#0064d6',
-  magenta: '#8944ab',
-  cyan: '#0071a4',
-  white: '#8e8e93',
-  brightBlack: '#6e6e73',
-  brightRed: '#ff3b30',
-  brightGreen: '#2aa84a',
-  brightYellow: '#c27c00',
-  brightBlue: '#007aff',
-  brightMagenta: '#af52de',
-  brightCyan: '#0e94c4',
-  brightWhite: '#3a3a3c'
+  background: '#ffffff',
+  foreground: '#25272c',
+  cursor: '#2c64c4',
+  cursorAccent: '#ffffff',
+  selectionBackground: '#2c64c433',
+  black: '#25272c',
+  red: '#c62a2a',
+  green: '#1a7f37',
+  yellow: '#8f5d00',
+  blue: '#1f62d0',
+  magenta: '#7a45c8',
+  cyan: '#0f6f74',
+  white: '#8a8d96',
+  brightBlack: '#7b7e87',
+  brightRed: '#dc3b3b',
+  brightGreen: '#22973f',
+  brightYellow: '#a86e00',
+  brightBlue: '#2f73e0',
+  brightMagenta: '#8d5ad8',
+  brightCyan: '#12858b',
+  brightWhite: '#111214'
 }
 
 let currentTheme: ITheme = termTheme
@@ -146,7 +146,7 @@ function hideFooter(e: Entry): void {
     footerCover.set(e, cover)
   }
   const cellH = screen.clientHeight / e.term.rows
-  const css = `position:absolute;left:0;right:0;top:${row * cellH}px;height:${Math.ceil(cellH)}px;z-index:20;pointer-events:none;background:${currentTheme.background ?? '#1c1c1e'};`
+  const css = `position:absolute;left:0;right:0;top:${row * cellH}px;height:${Math.ceil(cellH)}px;z-index:20;pointer-events:none;background:${currentTheme.background ?? '#17191d'};`
   // runs after every output chunk: touch the DOM only when the row actually moved
   if (cover.dataset.css !== css) {
     cover.dataset.css = css

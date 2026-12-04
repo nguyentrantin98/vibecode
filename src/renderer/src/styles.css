@@ -1,29 +1,29 @@
 :root {
-  /* macOS dark appearance: neutral graphite surfaces, system blue accent, system status colours */
-  --bg-0: #2a2a2c; /* chrome: titlebar, activity, status */
-  --bg-1: #232325; /* sidebar */
-  --bg-2: #1e1e20; /* editor */
-  --bg-term: #1c1c1e;
-  --bg-elev: #2f2f32;
-  --bg-hover: #363639;
-  --bg-active: #434347;
-  --border: #38383b;
-  --border-strong: #4c4c50;
-  --text: #f5f5f7;
-  --text-2: #dcdce0;
-  --text-dim: #a1a1a6;
-  --text-faint: #7d7d83;
-  --accent: #0a84ff;
-  --accent-2: #5aa9ff;
-  --accent-soft: #0a84ff26;
-  --accent-grad: linear-gradient(180deg, #2b95ff 0%, #0a78f0 100%);
-  --green: #32d74b;
-  --yellow: #ffd60a;
-  --red: #ff453a;
-  --blue: #64b5ff;
-  --violet: #bf5af2;
-  --glass: #232325d9;
-  --glass-strong: #1e1e20f2;
+  /* Herdr look: cool charcoal in three steps (chrome < canvas < pane), hairline borders, a muted steel accent, flat fills */
+  --bg-0: #101114; /* chrome: titlebar, activity, sidebar, status */
+  --bg-1: #131518; /* canvas behind the panes, and the bars inside them */
+  --bg-2: #17191d; /* pane: editor */
+  --bg-term: #17191d;
+  --bg-elev: #1e2024;
+  --bg-hover: #ffffff0e;
+  --bg-active: #2c2e31;
+  --border: #ffffff18;
+  --border-strong: #ffffff2b;
+  --text: #eeeeef;
+  --text-2: #d2d4d9;
+  --text-dim: #98999b;
+  --text-faint: #76787d;
+  --accent: #96b2d7;
+  --accent-2: #b3c8e4;
+  --accent-soft: #96b2d726;
+  --on-accent: #101114; /* text and marks on an accent fill */
+  --green: #4cc48c; /* done */
+  --yellow: #f2a33c; /* needs you */
+  --red: #e5707a;
+  --blue: #76a8ff; /* working */
+  --violet: #b5a2ce;
+  --glass: #101114d9;
+  --glass-strong: #1b1d21f2;
   --shadow: #000c;
   --w-04: #ffffff04;
   --w-05: #ffffff05;
@@ -46,38 +46,37 @@
   --w-cc: #ffffffcc;
   --radius: 8px;
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
-  /* San Francisco where it exists (the macOS build); Inter, its closest relative, everywhere else */
-  --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
 }
 
 /* ============================== Light theme ============================== */
 :root[data-theme='light'] {
-  /* macOS light appearance */
-  --bg-0: #ececee;
-  --bg-1: #f5f5f7;
+  /* the same three steps on paper: grey chrome, lighter canvas, white panes */
+  --bg-0: #eceef1;
+  --bg-1: #f3f4f6;
   --bg-2: #ffffff;
-  --bg-term: #fbfbfd;
+  --bg-term: #ffffff;
   --bg-elev: #ffffff;
-  --bg-hover: #e8e8ed;
-  --bg-active: #dcdce1;
-  --border: #d9d9de;
-  --border-strong: #c2c2c8;
-  --text: #1d1d1f;
-  --text-2: #333336;
-  --text-dim: #6e6e73;
-  --text-faint: #8e8e93;
-  --accent: #007aff;
-  --accent-2: #0064d6;
-  --accent-soft: #007aff1f;
-  --accent-grad: linear-gradient(180deg, #2b8fff 0%, #0070ee 100%);
-  --green: #248a3d;
-  --yellow: #a66f0c;
-  --red: #d70015;
-  --blue: #0064d6;
-  --violet: #8944ab;
-  --glass: #f5f5f7e6;
+  --bg-hover: #1b1e250f;
+  --bg-active: #dde0e6;
+  --border: #dfe2e7;
+  --border-strong: #c8ccd4;
+  --text: #1b1e25;
+  --text-2: #303746;
+  --text-dim: #646b78;
+  --text-faint: #89909d;
+  --accent: #2c64c4;
+  --accent-2: #1f4f9f;
+  --accent-soft: #2c64c41f;
+  --on-accent: #ffffff;
+  --green: #1a7f37;
+  --yellow: #8f5d00;
+  --red: #c62a2a;
+  --blue: #1f62d0;
+  --violet: #7a45c8;
+  --glass: #f3f4f6e6;
   --glass-strong: #fffffff5;
-  --shadow: #0000002e;
+  --shadow: #1b1e252e;
   /* the --w-* tints are "a bit of contrast on the background": black-based here */
   --w-04: #1d1d1f05;
   --w-05: #1d1d1f06;
@@ -105,10 +104,6 @@
 }
 :root[data-theme='light'] .icon-btn.accent:hover:not(:disabled) {
   color: var(--accent);
-}
-:root[data-theme='light'] .btn-primary kbd {
-  color: #ffffffd9;
-  border-color: #ffffff55;
 }
 * {
   box-sizing: border-box;
@@ -158,7 +153,6 @@ kbd {
   color: var(--text-dim);
   background: var(--w-08);
   border: 1px solid var(--w-12);
-  border-bottom-width: 2px;
   border-radius: 5px;
   padding: 1px 5px;
   white-space: nowrap;
@@ -281,7 +275,7 @@ kbd {
   text-align: left;
 }
 .menu-item:hover {
-  background: var(--accent-soft);
+  background: var(--bg-hover);
   color: var(--text);
 }
 .menu-item-main {
@@ -298,11 +292,9 @@ kbd {
 }
 .menu-sep {
   padding: 8px 9px 4px;
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.8px;
+  font-size: 11.5px;
   color: var(--text-faint);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* ============================== Workbench ============================== */
@@ -314,6 +306,20 @@ kbd {
 }
 .panels {
   flex: 1;
+  /* the canvas: the chats and the center tabs sit on it as panes, 8px apart */
+  background: var(--bg-1);
+}
+#claude > div {
+  padding: 8px 0 8px 8px;
+}
+#editor > div {
+  padding: 8px 8px 8px 0;
+}
+#editor:not(:last-child) > div {
+  padding-bottom: 0;
+}
+#bottom > div {
+  padding: 0 8px 8px 0;
 }
 /*
  * Layout shells must never scroll: focus() / scrollIntoView inside them (Monaco, xterm, inputs)
@@ -356,7 +362,7 @@ kbd {
 }
 .activity-item.active {
   color: var(--text);
-  background: var(--w-0c);
+  background: var(--w-14);
 }
 .activity-item.active::before {
   content: '';
@@ -364,10 +370,9 @@ kbd {
   left: -5px;
   top: 9px;
   bottom: 9px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent-grad);
-  box-shadow: 0 0 12px var(--accent);
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
 }
 .badge {
   position: absolute;
@@ -388,6 +393,7 @@ kbd {
 }
 .badge.accent {
   background: var(--accent);
+  color: var(--on-accent);
 }
 .badge-pulse {
   position: absolute;
@@ -400,34 +406,52 @@ kbd {
   animation: pulse 1.4s ease-in-out infinite;
 }
 
-/* Resize handles */
+/* Resize handles: the gap between two panes; a line shows in it while you hover or drag */
 .resize-handle {
   position: relative;
-  background: var(--border);
-  transition: background 0.15s;
   flex: none;
 }
 .resize-handle.h {
-  width: 1px;
+  width: 8px;
 }
 .resize-handle.v {
-  height: 1px;
+  height: 8px;
 }
 .resize-handle::after {
   content: '';
   position: absolute;
   inset: 0;
+  margin: auto;
+  border-radius: 1px;
+  transition: background 0.15s;
 }
 .resize-handle.h::after {
-  left: -3px;
-  right: -3px;
+  width: 2px;
+  top: 14px;
+  bottom: 14px;
 }
 .resize-handle.v::after {
-  top: -3px;
-  bottom: -3px;
+  height: 2px;
+  left: 14px;
+  right: 14px;
 }
-.resize-handle[data-separator='hover'],
-.resize-handle[data-separator='active'] {
+.resize-handle[data-separator='hover']::after,
+.resize-handle[data-separator='active']::after {
+  background: var(--accent);
+}
+/* the sidebar is part of the chrome, not a pane: its edge stays a hairline */
+#sidebar + .resize-handle {
+  width: 1px;
+  background: var(--border);
+  transition: background 0.15s;
+}
+#sidebar + .resize-handle::after {
+  inset: 0 -3px;
+  width: auto;
+  background: none;
+}
+#sidebar + .resize-handle[data-separator='hover'],
+#sidebar + .resize-handle[data-separator='active'] {
   background: var(--accent);
 }
 
@@ -435,7 +459,7 @@ kbd {
 
 .sidebar {
   height: 100%;
-  background: var(--bg-1);
+  background: var(--bg-0);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -447,10 +471,8 @@ kbd {
   align-items: center;
   justify-content: space-between;
   padding: 0 8px 0 14px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.9px;
-  text-transform: uppercase;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-dim);
 }
 .section-actions {
@@ -507,23 +529,17 @@ kbd {
   white-space: nowrap;
 }
 .btn-primary {
-  background: var(--accent-grad);
-  color: #fff;
-  box-shadow: 0 1px 0 var(--w-30) inset, 0 6px 20px -8px #0a84ffaa;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: 0 1px 0 var(--w-30) inset, 0 8px 26px -6px #0a84ffcc;
-  transform: translateY(-1px);
-}
-.btn-primary:active:not(:disabled) {
-  transform: translateY(0);
 }
 .btn-primary kbd {
   margin-left: auto;
-  background: #00000022;
-  border-color: var(--w-25);
-  color: var(--w-cc);
+  background: none;
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  color: inherit;
 }
 .btn-ghost {
   background: var(--w-07);
@@ -580,8 +596,7 @@ kbd {
   background: var(--bg-hover);
 }
 .chat-item.active {
-  background: linear-gradient(90deg, #0a84ff17, #0a84ff06);
-  border-color: #0a84ff30;
+  background: var(--w-14);
 }
 .chat-item-body {
   flex: 1;
@@ -650,14 +665,14 @@ kbd {
 /* the ring is a scaled, fading copy (transform/opacity run on the GPU; an animated box-shadow
    repainted every frame while any chat worked) */
 .status-dot.s-working {
-  background: var(--accent);
+  background: var(--blue);
 }
 .status-dot.s-working::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: #0a84ff99;
+  background: var(--blue);
   animation: ping 1.4s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 .status-dot.s-idle {
@@ -717,8 +732,6 @@ kbd {
   font-weight: 600;
   font-size: 11.5px;
   color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 .tree-row {
   height: 24px;
@@ -735,7 +748,7 @@ kbd {
   background: var(--bg-hover);
 }
 .tree-row.active {
-  background: var(--accent-soft);
+  background: var(--w-14);
   color: var(--text);
 }
 .tree-row.active::before {
@@ -920,7 +933,7 @@ kbd {
   width: 7px;
   height: 4px;
   margin-top: -2px;
-  border: solid #fff;
+  border: solid var(--on-accent);
   border-width: 0 0 1.5px 1.5px;
   transform: rotate(-45deg);
 }
@@ -954,7 +967,7 @@ kbd {
   background: var(--bg-hover);
 }
 .change-row.active {
-  background: var(--accent-soft);
+  background: var(--w-14);
 }
 .change-name {
   color: var(--text);
@@ -1028,7 +1041,11 @@ kbd {
   height: 38px;
   flex: none;
   display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
   background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -1037,40 +1054,31 @@ kbd {
 }
 .tab-strip-fill {
   flex: 1;
-  border-bottom: 1px solid var(--border);
 }
 .tab {
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 8px 0 13px;
+  height: 28px;
+  padding: 0 4px 0 10px;
   min-width: 0;
   max-width: 220px;
   flex: none;
   color: var(--text-dim);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid transparent;
+  border-radius: 7px;
   cursor: pointer;
   transition: color 0.12s, background 0.12s;
 }
 .tab:hover {
   color: var(--text-2);
-  background: var(--w-04);
+  background: var(--bg-hover);
 }
 .tab.active {
-  background: var(--bg-2);
+  background: var(--bg-active);
+  border-color: var(--border);
   color: var(--text);
-  border-bottom-color: transparent;
-}
-.tab.active::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--accent-grad);
 }
 .tab-title {
   overflow: hidden;
@@ -1220,7 +1228,6 @@ kbd {
   gap: 10px;
   padding: 0 10px 0 14px;
   border-bottom: 1px solid var(--border);
-  background: linear-gradient(180deg, #0a84ff0c, transparent);
 }
 .diff-title {
   display: flex;
@@ -1284,7 +1291,6 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 28px;
-  background: radial-gradient(600px 300px at 50% 40%, #0a84ff0a, transparent 70%);
 }
 .empty-logo {
   opacity: 0.18;
@@ -1320,7 +1326,6 @@ kbd {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--bg-term);
   min-width: 0;
 }
 .claude-header {
@@ -1365,8 +1370,7 @@ kbd {
 .pill.active {
   background: var(--bg-active);
   color: var(--text);
-  border-color: var(--w-12);
-  box-shadow: 0 1px 3px #0005;
+  border-color: var(--border);
 }
 .pill-title {
   overflow: hidden;
@@ -2009,7 +2013,7 @@ kbd {
 }
 .cv-queued-send:hover {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .cv-queued-x {
   flex: none;
@@ -2182,10 +2186,8 @@ kbd {
 }
 .chat-files-head {
   padding: 10px 14px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-faint);
 }
 .chat-files .change-row:not(:has(.change-open)):hover .change-stats {
@@ -2215,7 +2217,7 @@ kbd {
 }
 .chip:hover {
   color: var(--accent-2);
-  border-color: #0a84ff55;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   background: var(--accent-soft);
 }
 
@@ -2312,7 +2314,9 @@ kbd {
   text-align: center;
   padding: 30px;
   gap: 6px;
-  background: radial-gradient(500px 340px at 50% 35%, #0a84ff12, transparent 70%);
+  background: var(--bg-term);
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
 .no-chat h3 {
   margin: 18px 0 4px;
@@ -2355,22 +2359,8 @@ kbd {
   display: grid;
   place-items: center;
 }
-.glow-orb::before {
-  content: '';
-  position: absolute;
-  width: 160%;
-  height: 160%;
-  border-radius: 50%;
-  background: radial-gradient(circle, #0a84ff66 0%, transparent 65%);
-  filter: blur(14px);
-  animation: breathe 4s ease-in-out infinite;
-}
-.glow-orb.dim::before {
-  opacity: 0.35;
-}
 .glow-orb svg {
   position: relative;
-  filter: drop-shadow(0 10px 24px #0a84ff55);
 }
 
 /* Bottom panel */
@@ -2379,6 +2369,9 @@ kbd {
   display: flex;
   flex-direction: column;
   background: var(--bg-term);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: clip;
 }
 .bottom-header {
   height: 34px;
@@ -2397,10 +2390,8 @@ kbd {
   min-width: 0;
 }
 .bottom-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.9px;
-  text-transform: uppercase;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-dim);
   margin-right: 8px;
 }
@@ -2438,7 +2429,7 @@ kbd {
 /* ============================== Status bar ============================== */
 
 .statusbar {
-  height: 24px;
+  height: 28px;
   flex: none;
   display: flex;
   align-items: center;
@@ -2460,9 +2451,9 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
+  height: 22px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: 6px;
   white-space: nowrap;
 }
 button.sb-item:hover {
@@ -2491,11 +2482,11 @@ button.sb-item:hover {
   color: var(--yellow);
 }
 .sb-item.sb-update {
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
 }
 button.sb-item.sb-update:hover {
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent-2);
 }
 .spin {
@@ -2655,8 +2646,6 @@ button.sb-item.sb-update:hover {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(700px 420px at 50% 28%, #0a84ff1f, transparent 70%),
-    radial-gradient(500px 400px at 85% 90%, #a78bfa12, transparent 70%),
     linear-gradient(var(--w-05) 1px, transparent 1px) 0 0 / 44px 44px,
     linear-gradient(90deg, var(--w-05) 1px, transparent 1px) 0 0 / 44px 44px;
   mask-image: radial-gradient(ellipse at center, #000 30%, transparent 80%);
@@ -2673,12 +2662,9 @@ button.sb-item.sb-update:hover {
 .welcome h1 {
   margin: 26px 0 8px;
   font-size: 34px;
-  font-weight: 700;
-  letter-spacing: -0.8px;
-  background: linear-gradient(180deg, var(--text) 30%, var(--text-2));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  color: var(--text);
 }
 .welcome-sub {
   margin: 0 0 28px;
@@ -2736,10 +2722,8 @@ button.sb-item.sb-update:hover {
   text-align: left;
 }
 .recent-title {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.9px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-faint);
   margin: 0 0 8px 4px;
 }
@@ -2820,25 +2804,11 @@ button.sb-item.sb-update:hover {
     transform: translateY(14px);
   }
 }
-@keyframes breathe {
-  0%,
-  100% {
-    opacity: 0.7;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.08);
-  }
-}
 
 /* ============================== Brand ============================== */
 
 .h1-accent {
-  background: linear-gradient(135deg, #6cb6ff 0%, #0a84ff 60%, #0060d0 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--accent);
 }
 
 /* ============================== Window controls ============================== */
@@ -2866,8 +2836,7 @@ button.sb-item.sb-update:hover {
 
 /* Drop-down (Guake) mode: a glowing bottom edge and a grab bar to show it's a sheet */
 .app.mode-dropdown {
-  border-bottom: 2px solid transparent;
-  border-image: linear-gradient(90deg, transparent, #0a84ff 20%, #6cb6ff 50%, #0a84ff 80%, transparent) 1;
+  border-bottom: 2px solid var(--accent);
   box-shadow: 0 10px 40px #000a;
 }
 .app.mode-dropdown .titlebar {
@@ -2889,10 +2858,8 @@ button.sb-item.sb-update:hover {
   align-items: center;
   gap: 7px;
   padding: 4px 10px 6px 16px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.9px;
-  text-transform: uppercase;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-faint);
 }
 .side-group-label .count {
@@ -2934,7 +2901,7 @@ button.sb-item.sb-update:hover {
   color: var(--text-faint);
 }
 .tree-filter:focus-within {
-  border-color: #0a84ff66;
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .tree-filter input {
@@ -2999,7 +2966,7 @@ button.sb-item.sb-update:hover {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  border: 1.5px solid var(--bg-1, #232325);
+  border: 1.5px solid var(--bg-0);
   background: #e5484d;
 }
 .zs-row.doing .zs-dot {
@@ -3067,7 +3034,6 @@ button.sb-item.sb-update:hover {
   height: 7px;
   border-radius: 50%;
   background: var(--yellow);
-  box-shadow: 0 0 8px #f5c76b88;
   flex: none;
 }
 .proj-spacer {
@@ -3096,9 +3062,8 @@ button.sb-item.sb-update:hover {
   color: var(--text);
 }
 .sess-row.active {
-  background: linear-gradient(90deg, #0a84ff1c, #0a84ff08);
+  background: var(--w-14);
   color: var(--text);
-  box-shadow: inset 0 0 0 1px #0a84ff30;
 }
 .sess-row.gone {
   opacity: 0.45;
@@ -3442,15 +3407,6 @@ button.sb-item.sb-update:hover {
     opacity: 1;
   }
 }
-/* web tabs: softer, rounded highlight */
-.web-tab-strip > .tab-pill {
-  border-radius: 8px 8px 0 0;
-}
-.web-tab-strip > .tab-pill::before {
-  left: 10px;
-  right: 10px;
-  border-radius: 0 0 2px 2px;
-}
 /* pages: stacked, the open one in front, the others parked just off to their side */
 .browser-deck {
   position: relative;
@@ -3518,7 +3474,8 @@ button.sb-item.sb-update:hover {
 .browser-view {
   flex: 1;
   min-height: 0;
-  width: 100%;
+  /* a native page is square: inset, so its corners stay inside the pane's rounded edge */
+  margin: 0 4px 4px;
   background: #fff;
 }
 .tab-strip-btn {
@@ -3535,6 +3492,9 @@ button.sb-item.sb-update:hover {
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
 /* the latest chats of every project, above the center tabs */
 .recent-chats {
@@ -3611,8 +3571,9 @@ button.sb-item.sb-update:hover {
   background: var(--w-08);
 }
 .center-switch button.on {
-  color: var(--accent-2);
-  background: var(--accent-soft);
+  color: var(--text);
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 /* counts sit on the icon's corner */
 .center-switch .center-count {
@@ -3864,7 +3825,7 @@ button.usage-meter.temp-meter:hover {
 }
 .temp-seg > button.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .temp-note {
   padding: 4px 9px 2px;
@@ -3908,6 +3869,9 @@ button.usage-meter.temp-meter:hover {
 }
 .temp-switch.on {
   background: var(--accent);
+}
+.temp-switch.on::after {
+  background: var(--on-accent);
 }
 .temp-switch.on::after {
   transform: translateX(12px);
@@ -3965,7 +3929,7 @@ button.usage-meter.temp-meter:hover {
 }
 .sound-presets > button.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .sound-eq {
   display: flex;
@@ -4167,7 +4131,7 @@ button.usage-meter.temp-meter:hover {
 }
 .quick-bar .more-btn.open {
   color: var(--accent-2);
-  border-color: #0a84ff55;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   background: var(--accent-soft);
 }
 /* something is switched on in there (desktop control, tools off) */
@@ -4253,6 +4217,9 @@ button.usage-meter.temp-meter:hover {
 }
 .more-switch.on {
   background: var(--accent);
+}
+.more-switch.on::after {
+  background: var(--on-accent);
 }
 .more-switch.on::after {
   transform: translateX(11px);
@@ -4506,7 +4473,7 @@ button.usage-meter.temp-meter:hover {
 /* "Optimize tokens": pick tools to turn off */
 .quick-bar .chip.on {
   color: var(--accent-2);
-  border-color: #0a84ff55;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .tok-count {
   font-size: 10.5px;
@@ -4727,11 +4694,13 @@ button.usage-meter.temp-meter:hover {
 
 /* center tabs in the title bar */
 .center-switch > .slide-pill {
-  background: var(--accent-soft);
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--border);
   border-radius: 7px;
 }
 .center-switch.has-pill button.on {
   background: transparent;
+  box-shadow: none;
 }
 /* Files | Changes, Chat | Images */
 .code-side-switch > .slide-pill {
@@ -4769,32 +4738,21 @@ button.usage-meter.temp-meter:hover {
 }
 /* editor + web tab strips */
 .tab-strip > .tab-pill {
-  background: var(--bg-2);
-}
-.tab-strip > .tab-pill::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--accent-grad);
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: 7px;
 }
 .tab-strip.has-pill .tab.active {
   background: transparent;
-}
-.tab-strip.has-pill .tab.active::before {
-  display: none;
+  border-color: transparent;
 }
 /* the open chat in the sidebar */
 .side-group > .sess-pill {
-  background: linear-gradient(90deg, #0a84ff1c, #0a84ff08);
-  box-shadow: inset 0 0 0 1px #0a84ff30;
+  background: var(--w-14);
   border-radius: 8px;
 }
 .side-group.has-pill .sess-row.active {
   background: transparent;
-  box-shadow: none;
 }
 
 /* project groups open/close smoothly */
@@ -5050,10 +5008,8 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   animation: attach-in 0.14s ease-out;
 }
 .font-pop-head {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-faint);
   margin: 0 2px 8px;
 }
@@ -5126,7 +5082,7 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
 
 /* ============================== dbX tab (DBX in a native page) ============================== */
 .dbx-page { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; background: var(--bg-2); }
-.dbx-view { flex: 1; min-width: 0; min-height: 0; }
+.dbx-view { flex: 1; min-width: 0; min-height: 0; margin: 4px; }
 .dbx-state {
   position: absolute;
   inset: 0;
@@ -5765,23 +5721,27 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   flex: 1;
   min-height: 0;
   display: flex;
+  gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
 }
+/* a pane on the canvas; the one you work in is outlined in the accent */
 .chat-col {
   flex: 1 1 0;
   min-width: 280px;
   display: flex;
   flex-direction: column;
   background: var(--bg-term);
-  border-right: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 10px;
   position: relative;
   container-type: inline-size;
   /* the busy line over the footer runs past the edge */
   overflow: clip;
+  transition: border-color 0.15s;
 }
-.chat-col:last-child {
-  border-right: none;
+.chat-col.active {
+  border-color: var(--accent);
 }
 .chat-col.dragging {
   opacity: 0.45;
@@ -5792,25 +5752,18 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   inset: 0;
   z-index: 5;
   border: 2px solid var(--accent);
-  border-radius: 4px;
+  border-radius: 9px;
   background: var(--accent-soft);
   pointer-events: none;
 }
 .chat-col-head {
-  height: 36px;
+  height: 34px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
   padding: 0 4px 0 2px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-1);
-  /* the column you work in: a blue line on top */
-  box-shadow: inset 0 2px 0 transparent;
-  transition: box-shadow 0.15s;
-}
-.chat-col.active .chat-col-head {
-  box-shadow: inset 0 2px 0 var(--accent);
 }
 .chat-col-grip {
   flex: none;
@@ -5872,7 +5825,6 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   gap: 1px;
   padding: 3px 4px;
   border-top: 1px solid var(--border);
-  background: var(--bg-1);
 }
 .chat-col-foot .icon-btn,
 .chat-col-foot .sb-btn {
@@ -5913,7 +5865,7 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   background: var(--bg-active);
 }
 .foot-badge.running {
-  color: #fff;
+  color: var(--on-accent);
   background: var(--blue);
 }
 .foot-branch {

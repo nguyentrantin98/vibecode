@@ -600,7 +600,7 @@ pub fn init() !void {
     const start_hidden = core.hasArg(hidden_arg);
     dropdown_mode.store(std.mem.eql(u8, s.mode, "dropdown"), .release);
 
-    const bg: u32 = if (s.seeThrough) 0x00000000 else if (std.mem.eql(u8, s.theme, "light")) 0xececeeff else 0x2a2a2cff;
+    const bg: u32 = if (s.seeThrough) 0x00000000 else if (std.mem.eql(u8, s.theme, "light")) 0xeceef1ff else 0x101114ff;
     const w = try W.createWindow(.{
         .label = host.main_label,
         .title = "VIBE CODE",

@@ -58,7 +58,7 @@ fn fallbackWindow() !void {
         const W = host.win;
         const w = try W.createWindow(.{ .label = host.main_label, .width = 1480, .height = 920, .min_width = 760, .min_height = 280, .decorations = false, .background = 0x2a2a2cff });
         const url = try W.appUrl(core.gpa, "/");
-        _ = try W.createWebview(w, .{ .label = host.main_label, .url = url, .background = 0x2a2a2cff, .file_drop = true, .resize_edges = true });
+        _ = try W.createWebview(w, .{ .label = host.main_label, .url = url, .background = 0x101114ff, .file_drop = true, .resize_edges = true });
         w.listener = struct {
             fn f(_: *W.Window, e: W.WindowEvent) bool {
                 if (e == .destroyed) host.quit();
