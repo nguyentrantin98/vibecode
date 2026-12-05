@@ -693,6 +693,7 @@ export function attachTerm(id: string, container: HTMLElement, focus = true): vo
     if (!e.spawned) {
       e.spawned = true
       e.sent = `${e.term.cols}x${e.term.rows}`
+      startAtBottom(e)
       window.api.pty.spawn({ ...e.spawn, cols: e.term.cols, rows: e.term.rows })
       // only the first start picks a running terminal back up: a restart starts it anew
       if (e.spawn.reattach) e.spawn = { ...e.spawn, reattach: undefined }
@@ -700,6 +701,17 @@ export function attachTerm(id: string, container: HTMLElement, focus = true): vo
     if (focus) e.term.focus()
     if (fresh) whenIdle(() => e.el.parentElement && e.el.parentElement !== parking && loadWebgl(e), 400)
   }, 0)
+}
+
+/**
+ * A new chat opens with its prompt on the bottom row, like a terminal that already has output
+ * above, instead of at the top of an empty pane. The console asks the terminal where the cursor is
+ * when it starts (PSEUDOCONSOLE_INHERIT_CURSOR), so it starts there too and Claude's screen grows
+ * upwards from it. A chat picked back up keeps the screen it already has.
+ */
+function startAtBottom(e: Entry): void {
+  if (e.spawn.kind !== 'claude' || e.spawn.reattach) return
+  e.term.write(`\x1b[${e.term.rows};1H`)
 }
 
 /** Run once the page has a free moment (at most `timeout` ms later). */
@@ -880,6 +892,7 @@ export function restartTerm(id: string, spawn?: Partial<Omit<PtySpawnOptions, 'c
   e.spawn = { ...e.spawn, ...spawn }
   e.term.reset()
   e.sent = `${e.term.cols}x${e.term.rows}`
+  startAtBottom(e)
   window.api.pty.spawn({ ...e.spawn, cols: e.term.cols, rows: e.term.rows })
 }
 

@@ -488,10 +488,11 @@ const installing = new Set<AgentId>()
 
 /**
  * Installs an agent from a terminal in the bottom panel (its npm command; first removing the
- * other program of the same name when that one is in the way), then starts a chat with it as soon
- * as it is found. False when no folder is open (the terminal needs one).
+ * other program of the same name when that one is in the way). As soon as it is found it starts a
+ * chat with it, or with `then: 'use'` only becomes the agent in use. False when no folder is open
+ * (the terminal needs one).
  */
-export function installAgent(id: AgentId): boolean {
+export function installAgent(id: AgentId, then: 'chat' | 'use' = 'chat'): boolean {
   if (!st().root) return false
   const a = agentDef(id)
   const wrong = !!st().agents.find((x) => x.id === id)?.wrong
@@ -507,7 +508,7 @@ export function installAgent(id: AgentId): boolean {
     await detectClaude().catch(() => {})
     if (installedAgents().includes(id)) {
       installing.delete(id)
-      return newChatWith(id)
+      return then === 'chat' ? newChatWith(id) : setDefaultAgent(id)
     }
     if (Date.now() < until) setTimeout(look, 4000)
     else installing.delete(id)

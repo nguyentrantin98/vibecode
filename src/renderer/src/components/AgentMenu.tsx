@@ -1,10 +1,54 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus } from 'lucide-react'
-import { AGENTS, type AgentId } from '../../../shared/agents'
+import { AGENTS, type AgentDef, type AgentId } from '../../../shared/agents'
 import { useStore } from '../store'
 import { defaultAgent, installAgent, newRemoteChat } from '../actions'
-import { useT } from '../i18n'
+import { useT, type T } from '../i18n'
+
+/**
+ * Click on an agent that isn't installed (or whose command is another program of the same name).
+ * With a folder open it installs it from a terminal below, and once it is found a chat with it
+ * opens (`then: 'chat'`) or it becomes the agent in use (`'use'`). With no folder open, its install
+ * command goes to the clipboard.
+ */
+export async function installMissing(a: AgentDef, t: T, then: 'chat' | 'use'): Promise<void> {
+  const wrong = !!useStore.getState().agents.find((x) => x.id === a.id)?.wrong
+  const fix = a.clash ? `npm uninstall -g ${a.clash}\n${a.install}` : a.install
+  if (useStore.getState().root) {
+    const cmd = wrong ? fix.replace(/\n/g, '; ') : a.install
+    const yes = await window.api.ask(
+      then === 'chat'
+        ? t(
+            `Install ${a.label}?\n\nA terminal below runs:\n${cmd}\n\nA ${a.label} chat opens as soon as it is installed (sign in there if it asks).`,
+            `Cài ${a.label}?\n\nTerminal bên dưới sẽ chạy:\n${cmd}\n\nChat ${a.label} sẽ mở ngay khi cài xong (đăng nhập trong đó nếu được hỏi).`
+          )
+        : t(
+            `Install ${a.label}?\n\nA terminal below runs:\n${cmd}\n\nIt becomes the agent in use as soon as it is installed.`,
+            `Cài ${a.label}?\n\nTerminal bên dưới sẽ chạy:\n${cmd}\n\n${a.label} sẽ thành agent đang dùng ngay khi cài xong.`
+          )
+    )
+    if (yes) installAgent(a.id, then)
+    return
+  }
+  if (wrong) {
+    navigator.clipboard.writeText(fix.replace(/\n/g, '; ')).catch(() => {})
+    window.alert(
+      t(
+        `The "${a.cmd}" command on this PC is not ${a.label}: "${a.cmd} --version" does not answer like ${a.label}, so another program with the same name is installed and a chat would close right away.\n\nRun these in a terminal (copied to the clipboard), then reopen VIBE CODE:\n${fix}`,
+        `Lệnh "${a.cmd}" trên máy này không phải ${a.label}: "${a.cmd} --version" không trả lời như ${a.label}, tức là đang cài một chương trình khác trùng tên và chat sẽ tắt ngay khi mở.\n\nHãy chạy các lệnh sau trong terminal (đã sao chép vào clipboard), rồi mở lại VIBE CODE:\n${fix}`
+      )
+    )
+    return
+  }
+  navigator.clipboard.writeText(a.install).catch(() => {})
+  window.alert(
+    t(
+      `${a.label} isn't installed.\n\nInstall it from a terminal (copied to the clipboard):\n${a.install}\n\nSign in once by running "${a.cmd}", then reopen VIBE CODE.`,
+      `Chưa cài ${a.label}.\n\nHãy cài từ terminal (lệnh đã được sao chép vào clipboard):\n${a.install}\n\nĐăng nhập một lần bằng cách chạy "${a.cmd}", rồi mở lại VIBE CODE.`
+    )
+  )
+}
 
 /**
  * "+" that starts a chat right away with the default agent (picked in the status bar).
@@ -100,38 +144,10 @@ export function NewChatMenu(props: { title: string; className?: string; size?: n
                         ? t(`The "${a.cmd}" command on this PC is not ${a.label} — click to fix it:\n${fix}`, `Lệnh "${a.cmd}" trên máy này không phải ${a.label} — bấm để sửa:\n${fix}`)
                         : t(`${a.label} isn't installed — click to install it:\n${a.install}`, `Chưa cài ${a.label} — bấm để cài:\n${a.install}`)
                   }
-                  onClick={async () => {
+                  onClick={() => {
                     setAt(null)
                     if (ok) return onPick(a.id)
-                    // a folder is open: install from the terminal below, and the chat opens once it is there
-                    if (useStore.getState().root) {
-                      const cmd = wrong ? fix.replace(/\n/g, '; ') : a.install
-                      const yes = await window.api.ask(
-                        t(
-                          `Install ${a.label}?\n\nA terminal below runs:\n${cmd}\n\nA ${a.label} chat opens as soon as it is installed (sign in there if it asks).`,
-                          `Cài ${a.label}?\n\nTerminal bên dưới sẽ chạy:\n${cmd}\n\nChat ${a.label} sẽ mở ngay khi cài xong (đăng nhập trong đó nếu được hỏi).`
-                        )
-                      )
-                      if (yes) installAgent(a.id)
-                      return
-                    }
-                    if (wrong) {
-                      navigator.clipboard.writeText(fix.replace(/\n/g, '; ')).catch(() => {})
-                      window.alert(
-                        t(
-                          `The "${a.cmd}" command on this PC is not ${a.label}: "${a.cmd} --version" does not answer like ${a.label}, so another program with the same name is installed and a chat would close right away.\n\nRun these in a terminal (copied to the clipboard), then reopen VIBE CODE:\n${fix}`,
-                          `Lệnh "${a.cmd}" trên máy này không phải ${a.label}: "${a.cmd} --version" không trả lời như ${a.label}, tức là đang cài một chương trình khác trùng tên và chat sẽ tắt ngay khi mở.\n\nHãy chạy các lệnh sau trong terminal (đã sao chép vào clipboard), rồi mở lại VIBE CODE:\n${fix}`
-                        )
-                      )
-                      return
-                    }
-                    navigator.clipboard.writeText(a.install).catch(() => {})
-                    window.alert(
-                      t(
-                        `${a.label} isn't installed.\n\nInstall it from a terminal (copied to the clipboard):\n${a.install}\n\nSign in once by running "${a.cmd}", then reopen VIBE CODE.`,
-                        `Chưa cài ${a.label}.\n\nHãy cài từ terminal (lệnh đã được sao chép vào clipboard):\n${a.install}\n\nĐăng nhập một lần bằng cách chạy "${a.cmd}", rồi mở lại VIBE CODE.`
-                      )
-                    )
+                    void installMissing(a, t, 'chat')
                   }}
                 >
                   <span className="menu-item-main">{a.label}</span>

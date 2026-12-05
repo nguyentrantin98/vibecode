@@ -37,6 +37,7 @@ import { COMMANDS, type Command } from '../shortcuts'
 import { RemoteButton } from './RemotePanel'
 import { setLang, useT, type T } from '../i18n'
 import { CenterTabs } from './Editor'
+import { installMissing } from './AgentMenu'
 
 /* ================================ Title bar ================================ */
 
@@ -552,21 +553,23 @@ function AgentPicker(): React.JSX.Element {
     }
   }, [open])
 
-  if (!cur)
-    return (
-      <span className="sb-item warn" title={claude?.path ?? ''}>
-        <CircleAlert size={12} /> {t('No AI agent found', 'Không tìm thấy AI agent')}
-      </span>
-    )
+  const missing = AGENTS.filter((a) => !list.includes(a.id))
   return (
     <div className="sb-agent" ref={ref}>
-      <button className="sb-item ok" title={t('AI in use — New chat starts with this agent', 'AI đang dùng — Chat mới sẽ bắt đầu với agent này')} onClick={() => setOpen((o) => !o)}>
-        <CircleCheck size={12} /> {agentDef(cur).label}
-        {list.length > 1 && <ChevronUp size={11} />}
-      </button>
-      {open && list.length > 0 && (
-        <div className="menu sb-agent-menu">
-          <div className="menu-sep">{t('AI in use', 'AI đang dùng')}</div>
+      {cur ? (
+        <button className="sb-item ok" title={t('AI in use — New chat starts with this agent', 'AI đang dùng — Chat mới sẽ bắt đầu với agent này')} onClick={() => setOpen((o) => !o)}>
+          <CircleCheck size={12} /> {agentDef(cur).label}
+          <ChevronUp size={11} />
+        </button>
+      ) : (
+        <button className="sb-item warn" title={claude?.path ? claude.path : t('Click to install one', 'Bấm để cài một agent')} onClick={() => setOpen((o) => !o)}>
+          <CircleAlert size={12} /> {t('No AI agent found', 'Không tìm thấy AI agent')}
+          <ChevronUp size={11} />
+        </button>
+      )}
+      {open && (
+        <div className="menu sb-agent-menu agent-menu">
+          {list.length > 0 && <div className="menu-sep">{t('AI in use', 'AI đang dùng')}</div>}
           {list.map((id) => {
             const a = agentDef(id)
             return (
@@ -583,6 +586,21 @@ function AgentPicker(): React.JSX.Element {
               </button>
             )
           })}
+          {missing.length > 0 && <div className="menu-sep">{t('Install another agent', 'Cài thêm agent')}</div>}
+          {missing.map((a) => (
+            <button
+              key={a.id}
+              className="menu-item missing"
+              title={t(`Install ${a.label}:\n${a.install}`, `Cài ${a.label}:\n${a.install}`)}
+              onClick={() => {
+                setOpen(false)
+                void installMissing(a, t, 'use')
+              }}
+            >
+              <span className="menu-item-main">{a.label}</span>
+              <span className="menu-item-sub">{t('install', 'cài đặt')}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>
