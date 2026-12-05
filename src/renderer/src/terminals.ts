@@ -113,7 +113,33 @@ function scheduleFooterHide(e: Entry): void {
   requestAnimationFrame(() => {
     footerPending.delete(e)
     hideFooter(e)
+    anchorBottom(e)
   })
+}
+
+/* ---- a chat's screen sits at the bottom of the pane ---- */
+
+/**
+ * Claude Code draws its screen from the top row whenever it repaints it (a new chat, focus mode,
+ * a resize, /clear), so while it is shorter than the pane the prompt sits halfway up with empty
+ * rows below. Here the terminal's screen is moved down by those empty rows, so the prompt stays on
+ * the bottom row. Only the picture moves (the mouse follows it, as xterm measures the moved
+ * element); the output and the process's idea of the screen are untouched. Not while scrolled
+ * back, and not for a program that draws the whole screen itself (alternate buffer).
+ */
+function anchorBottom(e: Entry): void {
+  const screen = e.el.querySelector<HTMLElement>('.xterm-screen')
+  if (!screen) return
+  const b = e.term.buffer.active
+  let gap = 0
+  if (e.spawn.kind === 'claude' && b.type === 'normal' && b.viewportY === b.baseY) {
+    let last = e.term.rows - 1
+    while (last > 0 && !b.getLine(b.viewportY + last)?.translateToString(true).trim()) last--
+    gap = e.term.rows - 1 - last
+  }
+  const transform = gap ? `translateY(${Math.round((gap * screen.clientHeight) / e.term.rows)}px)` : ''
+  // runs after every output chunk: touch the DOM only when it actually moved
+  if (screen.style.transform !== transform) screen.style.transform = transform
 }
 
 /**
@@ -693,7 +719,6 @@ export function attachTerm(id: string, container: HTMLElement, focus = true): vo
     if (!e.spawned) {
       e.spawned = true
       e.sent = `${e.term.cols}x${e.term.rows}`
-      startAtBottom(e)
       window.api.pty.spawn({ ...e.spawn, cols: e.term.cols, rows: e.term.rows })
       // only the first start picks a running terminal back up: a restart starts it anew
       if (e.spawn.reattach) e.spawn = { ...e.spawn, reattach: undefined }
@@ -701,17 +726,6 @@ export function attachTerm(id: string, container: HTMLElement, focus = true): vo
     if (focus) e.term.focus()
     if (fresh) whenIdle(() => e.el.parentElement && e.el.parentElement !== parking && loadWebgl(e), 400)
   }, 0)
-}
-
-/**
- * A new chat opens with its prompt on the bottom row, like a terminal that already has output
- * above, instead of at the top of an empty pane. The console asks the terminal where the cursor is
- * when it starts (PSEUDOCONSOLE_INHERIT_CURSOR), so it starts there too and Claude's screen grows
- * upwards from it. A chat picked back up keeps the screen it already has.
- */
-function startAtBottom(e: Entry): void {
-  if (e.spawn.kind !== 'claude' || e.spawn.reattach) return
-  e.term.write(`\x1b[${e.term.rows};1H`)
 }
 
 /** Run once the page has a free moment (at most `timeout` ms later). */
@@ -892,7 +906,6 @@ export function restartTerm(id: string, spawn?: Partial<Omit<PtySpawnOptions, 'c
   e.spawn = { ...e.spawn, ...spawn }
   e.term.reset()
   e.sent = `${e.term.cols}x${e.term.rows}`
-  startAtBottom(e)
   window.api.pty.spawn({ ...e.spawn, cols: e.term.cols, rows: e.term.rows })
 }
 
