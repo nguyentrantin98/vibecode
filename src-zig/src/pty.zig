@@ -558,12 +558,7 @@ fn pty_spawn(call: *ipc.Call, args: struct { opts: SpawnOptions, out: ipc.Channe
     // (on another machine: the app's tools and API key stay here)
     const claude = std.mem.eql(u8, o.kind, "claude") and std.mem.eql(u8, agentCmd(o.agent), "claude") and o.host == null;
     const mcp_config: ?[]const u8 = if (claude and @hasDecl(m.mcp, "configFor")) m.mcp.configFor(a, o.id) else null;
-    var opts = o;
-    if (claude) if (fullView(a)) |file| {
-        const flag: []const u8 = try std.fmt.allocPrint(a, "--settings={s}", .{file});
-        opts.claudeArgs = try std.mem.concat(a, []const u8, &.{ o.claudeArgs orelse &.{}, &.{flag} });
-    };
-    const argv = try shellArgs(a, defaultShell(), opts, mcp_config);
+    const argv = try shellArgs(a, defaultShell(), o, mcp_config);
     // Claude Code keys folder trust by the exact path (`E:/x` ≠ `E:\x`): hand it the native form
     const cwd = if (o.host != null) core.home() else if (core.is_windows) try std.mem.replaceOwned(u8, a, o.cwd, "/", "\\") else o.cwd;
     var env = try core.cleanEnv(a);
@@ -580,16 +575,6 @@ fn pty_spawn(call: *ipc.Call, args: struct { opts: SpawnOptions, out: ipc.Channe
     if (startRemote(a, o.id, cmd, cwd, &env, o.cols, o.rows, .{ .ch = args.out }, &host_fail)) return;
     if (host_fail.msg.len > 0) std.log.warn("PTY host: {s}", .{host_fail.msg});
     startWith(a, o.id, cmd, cwd, &env, o.cols, o.rows, .{ .ch = args.out }, &fail) catch |e| return call.failMsg(fail.text(e));
-}
-
-/// A settings file for Claude's `--settings` (above the user's own settings) that opens every chat
-/// with the whole conversation on screen: `"viewMode": "focus"` in settings.json would show only
-/// the last answer, with the rest of the pane empty. /focus still turns it on in a chat. Null when
-/// the file can't be written.
-fn fullView(a: Allocator) ?[]const u8 {
-    const file = core.dataPath(a, &.{"claude-settings.json"}) catch return null;
-    core.writeFile(file, "{\"viewMode\":\"default\"}\n") catch return null;
-    return file;
 }
 
 /// Starts `argv` in a pseudo-console of its own and streams it to `out` until it exits or is killed.

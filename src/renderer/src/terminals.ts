@@ -119,24 +119,28 @@ function scheduleFooterHide(e: Entry): void {
 
 /* ---- a chat's screen sits at the bottom of the pane ---- */
 
+/** The last row on screen with any text (0 when it is empty). */
+function lastUsedRow(e: Entry): number {
+  const b = e.term.buffer.active
+  let last = e.term.rows - 1
+  while (last > 0 && !b.getLine(b.viewportY + last)?.translateToString(true).trim()) last--
+  return last
+}
+
 /**
- * Claude Code draws its screen from the top row whenever it repaints it (a new chat, focus mode,
- * a resize, /clear), so while it is shorter than the pane the prompt sits halfway up with empty
- * rows below. Here the terminal's screen is moved down by those empty rows, so the prompt stays on
- * the bottom row. Only the picture moves (the mouse follows it, as xterm measures the moved
- * element); the output and the process's idea of the screen are untouched. Not while scrolled
- * back, and not for a program that draws the whole screen itself (alternate buffer).
+ * Claude Code draws its screen from the top row (a new chat, a repaint after a resize or /clear,
+ * and focus view, which draws on the alternate screen and leaves the rest of it empty), so while
+ * it is shorter than the pane the prompt sits halfway up with empty rows below. Here the
+ * terminal's screen is moved down by those empty rows, so the prompt is always on the bottom row
+ * and the empty space is above, where the hidden messages show after /focus. Only the picture
+ * moves (the mouse follows it, as xterm measures the moved element); the output and the process's
+ * idea of the screen are untouched. Not while scrolled back, and not in a shell.
  */
 function anchorBottom(e: Entry): void {
   const screen = e.el.querySelector<HTMLElement>('.xterm-screen')
   if (!screen) return
   const b = e.term.buffer.active
-  let gap = 0
-  if (e.spawn.kind === 'claude' && b.type === 'normal' && b.viewportY === b.baseY) {
-    let last = e.term.rows - 1
-    while (last > 0 && !b.getLine(b.viewportY + last)?.translateToString(true).trim()) last--
-    gap = e.term.rows - 1 - last
-  }
+  const gap = e.spawn.kind === 'claude' && b.viewportY === b.baseY ? e.term.rows - 1 - lastUsedRow(e) : 0
   const transform = gap ? `translateY(${Math.round((gap * screen.clientHeight) / e.term.rows)}px)` : ''
   // runs after every output chunk: touch the DOM only when it actually moved
   if (screen.style.transform !== transform) screen.style.transform = transform
@@ -150,7 +154,9 @@ function anchorBottom(e: Entry): void {
 function hideFooter(e: Entry): void {
   const b = e.term.buffer.active
   let row = -1
-  for (let r = e.term.rows - 1; r >= Math.max(0, e.term.rows - 6); r--) {
+  // (from the last row with text: Claude's screen can end above the bottom, see anchorBottom)
+  const end = lastUsedRow(e)
+  for (let r = end; r >= Math.max(0, end - 5); r--) {
     if (FOOTER_RE.test(b.getLine(b.viewportY + r)?.translateToString(true) ?? '')) {
       row = r
       break
