@@ -5786,8 +5786,11 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
   display: flex;
   flex-direction: column;
 }
-.chat-split > [data-panel] > .term-frame {
-  flex: 1;
+/* the panel's own inner div holds the terminal: a column too, so the terminal fills the panel's
+   height (else it stays as tall as its first screen and the rest of the chat is empty) */
+.chat-split > [data-panel] > div {
+  display: flex;
+  flex-direction: column;
 }
 /* a hairline between them, grabbed a few pixels either side */
 .chat-split > .resize-handle.v {
