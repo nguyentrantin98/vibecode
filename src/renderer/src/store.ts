@@ -15,6 +15,8 @@ export interface Chat {
   attention: boolean
   /** waiting on your answer: a numbered choice is up (permission prompt, plan approval…) */
   asking: boolean
+  /** the last turn ended on a failed request to Claude (`API Error: Connection error.`…): the column offers to reconnect */
+  error?: string
   createdAt: number
   /** coding agent this chat runs — undefined = Claude Code */
   agent?: AgentId

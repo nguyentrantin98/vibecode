@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom'
 import { Plus } from 'lucide-react'
 import { AGENTS, type AgentId } from '../../../shared/agents'
 import { useStore } from '../store'
-import { defaultAgent, newRemoteChat } from '../actions'
+import { defaultAgent, installAgent, newRemoteChat } from '../actions'
 import { useT } from '../i18n'
 
 /**
  * "+" that starts a chat right away with the default agent (picked in the status bar).
- * Right-click opens the agent list: Claude Code, Codex, Grok, Gemini… — agents that aren't
- * installed show their install command (click copies it). With no agent installed, click opens the list too.
+ * Right-click opens the agent list: Claude Code, Codex, Grok, Gemini… — clicking one that isn't
+ * installed installs it from a terminal (no folder open: copies its install command). With no agent installed, click opens the list too.
  */
 export function NewChatMenu(props: { title: string; className?: string; size?: number; disabled?: boolean; onPick: (agent: AgentId) => void }): React.JSX.Element {
   const { title, className = 'icon-btn accent', size = 16, disabled, onPick } = props
@@ -97,12 +97,24 @@ export function NewChatMenu(props: { title: string; className?: string; size?: n
                     ok
                       ? t(`Start a ${a.label} chat in this folder`, `Bắt đầu chat ${a.label} trong thư mục này`)
                       : wrong
-                        ? t(`The "${a.cmd}" command on this PC is not ${a.label} — click to copy the fix:\n${fix}`, `Lệnh "${a.cmd}" trên máy này không phải ${a.label} — bấm để sao chép lệnh sửa:\n${fix}`)
-                        : t(`${a.label} isn't installed — click to copy:\n${a.install}`, `Chưa cài ${a.label} — bấm để sao chép:\n${a.install}`)
+                        ? t(`The "${a.cmd}" command on this PC is not ${a.label} — click to fix it:\n${fix}`, `Lệnh "${a.cmd}" trên máy này không phải ${a.label} — bấm để sửa:\n${fix}`)
+                        : t(`${a.label} isn't installed — click to install it:\n${a.install}`, `Chưa cài ${a.label} — bấm để cài:\n${a.install}`)
                   }
-                  onClick={() => {
+                  onClick={async () => {
                     setAt(null)
                     if (ok) return onPick(a.id)
+                    // a folder is open: install from the terminal below, and the chat opens once it is there
+                    if (useStore.getState().root) {
+                      const cmd = wrong ? fix.replace(/\n/g, '; ') : a.install
+                      const yes = await window.api.ask(
+                        t(
+                          `Install ${a.label}?\n\nA terminal below runs:\n${cmd}\n\nA ${a.label} chat opens as soon as it is installed (sign in there if it asks).`,
+                          `Cài ${a.label}?\n\nTerminal bên dưới sẽ chạy:\n${cmd}\n\nChat ${a.label} sẽ mở ngay khi cài xong (đăng nhập trong đó nếu được hỏi).`
+                        )
+                      )
+                      if (yes) installAgent(a.id)
+                      return
+                    }
                     if (wrong) {
                       navigator.clipboard.writeText(fix.replace(/\n/g, '; ')).catch(() => {})
                       window.alert(
@@ -123,7 +135,7 @@ export function NewChatMenu(props: { title: string; className?: string; size?: n
                   }}
                 >
                   <span className="menu-item-main">{a.label}</span>
-                  <span className="menu-item-sub">{wrong ? t('wrong program', 'sai chương trình') : !ok ? t('not installed', 'chưa cài') : a.id === def ? t('default', 'mặc định') : a.cmd}</span>
+                  <span className="menu-item-sub">{wrong ? t('wrong program · fix', 'sai chương trình · sửa') : !ok ? t('not installed · install', 'chưa cài · cài đặt') :a.id === def ? t('default', 'mặc định') : a.cmd}</span>
                 </button>
               )
             })}

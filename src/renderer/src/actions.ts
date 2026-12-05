@@ -32,16 +32,35 @@ function readStatus(id: string): void {
   if (!chat || chat.status === 'exited') return
   const busy = BUSY.test(readScreenTail(id, 8))
   if (busy) blankChats.delete(id)
-  if (busy && chat.status !== 'working') st().patchChat(id, { status: 'working' })
+  if (busy && chat.status !== 'working') st().patchChat(id, { status: 'working', error: undefined })
   if (!busy && chat.status !== 'idle') {
-    // finished work while you were looking elsewhere → needs a look
-    st().patchChat(id, { status: 'idle', attention: chat.status === 'working' && id !== st().activeChatId })
+    // finished work while you were looking elsewhere → needs a look; a turn that ended on a failed
+    // request to Claude says so, with a Reconnect button
+    const error = chat.status === 'working' && agentDef(chat.agent).id === 'claude' ? turnError(id) : ''
+    st().patchChat(id, { status: 'idle', attention: chat.status === 'working' && id !== st().activeChatId, error: error || undefined })
     // a turn just ended (maybe with a commit or checkout): the Changes panel catches up even if a
     // file event went missing
     if (chat.status === 'working') refreshGit()
     // (stopped on a question: the "needs you" card below says so instead)
     if (chat.status === 'working' && !menuShown(id)) notifyChat(chat, false)
   }
+}
+
+/** How Claude Code shows a turn that ended on a failed request: `⎿  API Error: Connection error.`, `⎿  Unable to connect to API…` */
+const API_ERROR = /⎿\s+((?:API Error|Unable to connect|Failed to connect|Request timed out|Connection error)[^\n]*)/i
+
+/** The error the last turn ended on: Claude's last output, right above its input box ('' when it ended fine). */
+function turnError(id: string): string {
+  const lines = readScreenTail(id, 24).split('\n')
+  // the input box sits between two ─── rules
+  const rules = lines.flatMap((l, i) => (/^─{8,}\s*$/.test(l) ? [i] : []))
+  if (rules.length < 2) return ''
+  const above = lines
+    .slice(0, rules[rules.length - 2])
+    .filter((l) => l.trim())
+    .slice(-3)
+    .join('\n')
+  return API_ERROR.exec(above)?.[1].trim() ?? ''
 }
 
 function checkStatus(id: string): void {
@@ -462,6 +481,39 @@ export function setDefaultAgent(agent: AgentId): void {
 export function newChatWith(agent: AgentId): void {
   setDefaultAgent(agent)
   newChat({ agent })
+}
+
+/** agents being installed from the terminal: looked for until they show up */
+const installing = new Set<AgentId>()
+
+/**
+ * Installs an agent from a terminal in the bottom panel (its npm command; first removing the
+ * other program of the same name when that one is in the way), then starts a chat with it as soon
+ * as it is found. False when no folder is open (the terminal needs one).
+ */
+export function installAgent(id: AgentId): boolean {
+  if (!st().root) return false
+  const a = agentDef(id)
+  const wrong = !!st().agents.find((x) => x.id === id)?.wrong
+  const cmd = wrong && a.clash ? `npm uninstall -g ${a.clash}; ${a.install}` : a.install
+  newShell()
+  const sh = st().activeShellId
+  // (the same pause the shell needs before it takes typing, as the Claude install card does)
+  if (sh) setTimeout(() => writeToTerm(sh, cmd + '\r'), 900)
+  if (installing.has(id)) return true
+  installing.add(id)
+  const until = Date.now() + 10 * 60_000
+  const look = async (): Promise<void> => {
+    await detectClaude().catch(() => {})
+    if (installedAgents().includes(id)) {
+      installing.delete(id)
+      return newChatWith(id)
+    }
+    if (Date.now() < until) setTimeout(look, 4000)
+    else installing.delete(id)
+  }
+  setTimeout(look, 4000)
+  return true
 }
 
 export async function detectClaude(): Promise<void> {
@@ -921,7 +973,7 @@ export function closeChat(id: string): void {
 export function restartChat(id: string): void {
   const c = st().chats.find((x) => x.id === id)
   if (!c) return
-  st().patchChat(id, { status: 'starting' })
+  st().patchChat(id, { status: 'starting', error: undefined })
   settled.delete(id)
   if (agentDef(c.agent).id !== 'claude') {
     // other agents: pick their last conversation back up where they can, else start fresh

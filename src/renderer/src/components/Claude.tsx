@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Brain, Check, ChevronDown, FileText, Gauge, GitBranch, GripVertical, Image as ImageIcon, ListChecks, MessageSquare, Monitor, Copy, Download, GitCommitHorizontal, Shield, ShieldCheck, ShieldOff, History, Plus, RefreshCw, RotateCcw, Sparkles, Play, FastForward, Upload, Paperclip, Square, SquareTerminal, Trash2, X, ExternalLink, Ellipsis, FlaskConical, ScanSearch, Shrink, KeyRound, PanelBottom, PanelBottomClose, Maximize2, Minimize2 } from 'lucide-react'
+import { Bot, Brain, Check, ChevronDown, CircleAlert,FileText, Gauge, GitBranch, GripVertical, Image as ImageIcon, ListChecks, MessageSquare, Monitor, Copy, Download, GitCommitHorizontal, Shield, ShieldCheck, ShieldOff, History, Plus, RefreshCw, RotateCcw, Sparkles, Play, FastForward, Upload, Paperclip, Square, SquareTerminal, Trash2, X, ExternalLink, Ellipsis, FlaskConical, ScanSearch, Shrink, KeyRound, PanelBottom, PanelBottomClose, Maximize2, Minimize2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { basename, useStore, type Chat } from '../store'
@@ -9,6 +9,7 @@ import {
   closeShell,
   defaultAgent,
   detectClaude,
+  installAgent,
   newChat,
   newChatIn,
   newChatWith,
@@ -377,6 +378,21 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
             ) : (
               <ChatTasks tasks={tasks} />
             )}
+          </div>
+        )}
+        {(chat.status === 'exited' || chat.error) && (
+          <div className="chat-error" role="alert">
+            <CircleAlert size={14} />
+            <span className="chat-error-text" title={chat.error}>
+              {chat.status === 'exited' ? t(`${agentDef(chat.agent).label} has stopped`, `${agentDef(chat.agent).label} đã dừng`) : chat.error}
+            </span>
+            <button
+              className="btn btn-primary btn-sm"
+              title={t('Start it again and pick this conversation back up', 'Khởi động lại và tiếp tục cuộc trò chuyện này')}
+              onClick={() => restartChat(id)}
+            >
+              <RefreshCw size={13} /> {t('Reconnect', 'Kết nối lại')}
+            </button>
           </div>
         )}
       </div>
@@ -1183,13 +1199,7 @@ function InstallCard(): React.JSX.Element {
       <div className="no-chat-actions">
         <button
           className="btn btn-primary"
-          onClick={() => {
-            newShell()
-            setTimeout(() => {
-              const id = useStore.getState().activeShellId
-              if (id) writeToTerm(id, cmd + '\r')
-            }, 900)
-          }}
+          onClick={() => installAgent('claude')}
         >
           <SquareTerminal size={15} /> {t('Install in terminal', 'Cài trong terminal')}
         </button>

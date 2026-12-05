@@ -1423,6 +1423,38 @@ kbd {
 .term-frame.bottom {
   padding: 6px 4px 2px 14px;
 }
+/* the chat ended, or its last turn failed to reach Claude: Reconnect */
+.chat-error {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--red) 14%, var(--bg-elev));
+  color: var(--text);
+  font-size: 12px;
+  box-shadow: 0 4px 14px var(--shadow);
+}
+.chat-error > svg {
+  flex: none;
+  color: var(--red);
+}
+.chat-error-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-error .btn {
+  flex: none;
+}
 /* a new chat before its agent has drawn anything: an outline of the banner + prompt, shimmering */
 .chat-skel {
   position: absolute;
