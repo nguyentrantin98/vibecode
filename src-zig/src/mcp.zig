@@ -1,6 +1,7 @@
-//! The app's tools for Claude, as MCP servers over HTTP on localhost (like Claude desktop's).
+//! The app's tools as MCP servers over HTTP on localhost. Local Codex chats get only
+//! vibe-browser, with a bearer token scoped to the chat's own Web tab.
 //!
-//! Every `claude` chat is launched with `--mcp-config <file>` naming four servers:
+//! Every local `claude` chat is launched with `--mcp-config <file>` naming five servers:
 //!   vibe-browser  http://127.0.0.1:<port>/mcp/<chatId>   — that chat's own Web tab
 //!   vibe-dbx      http://127.0.0.1:<port>/db/<chatId>    — the databases connected in DBX (dbX tab)
 //!   vibe-zalo     http://127.0.0.1:<port>/zalo/<chatId>  — the personal Zalo account
@@ -8,7 +9,7 @@
 //!   vibe-chats    http://127.0.0.1:<port>/chats/<chatId>  — the other chats: start, prompt, wait on, read them
 //! and one more once the user turns Desktop control on for the chat:
 //!   vibe-desktop  http://127.0.0.1:<port>/desktop/<chatId> — the other apps on the Windows desktop
-//! Streamable HTTP transport with plain JSON replies (no SSE), guarded by a per-launch token.
+//! Streamable HTTP transport with plain JSON replies (no SSE), guarded by bearer tokens.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -170,7 +171,8 @@ fn onRequest(a: Allocator, request: *std.http.Server.Request) !void {
         auth = h.value;
         break;
     };
-    if (!authorized(auth, token())) return request.respond("", .{ .status = .unauthorized });
+    if (!authorized(auth, token()) and !browserAuthorized(auth, route))
+        return request.respond("", .{ .status = .unauthorized });
     // (the head's strings are gone once the body is read)
     var body_buf: [8 * 1024]u8 = undefined;
     const body_reader = try request.readerExpectContinue(&body_buf);
@@ -186,6 +188,20 @@ fn authorized(header: ?[]const u8, tok: []const u8) bool {
     const h = header orelse return false;
     const prefix = "Bearer ";
     return std.mem.startsWith(u8, h, prefix) and std.mem.eql(u8, h[prefix.len..], tok);
+}
+
+// Derive the same credential after an app restart for Codex processes kept by the PTY host.
+fn browserToken(chat: []const u8) [64]u8 {
+    var mac: [32]u8 = undefined;
+    std.crypto.auth.hmac.sha2.HmacSha256.create(&mac, chat, token());
+    return std.fmt.bytesToHex(mac, .lower);
+}
+
+fn browserAuthorized(header: ?[]const u8, route: Route) bool {
+    const h = header orelse return false;
+    const prefix = "Bearer ";
+    if (!std.mem.eql(u8, route.kind, "mcp") or h.len != prefix.len + 64 or !std.mem.startsWith(u8, h, prefix)) return false;
+    return std.crypto.timing_safe.eql([64]u8, h[prefix.len..][0..64].*, browserToken(route.chat));
 }
 
 fn isKind(kind: []const u8) bool {
@@ -210,13 +226,27 @@ fn parseTarget(a: Allocator, target: []const u8) ?Route {
     };
 }
 
-/// `--mcp-config` file for one chat (rewritten each launch: the port and token change).
-pub fn configFor(a: Allocator, chat: []const u8) ?[]u8 {
+fn readyPort() ?u16 {
     // (still waiting for the last launch's port, see `start`)
     var waited: u32 = 0;
     while (port.load(.seq_cst) == 0 and waited < 6000) : (waited += 100) core.sleepMs(100);
     const p = port.load(.seq_cst);
     if (p == 0) return null;
+    return p;
+}
+
+/// Per-process overrides go before any subcommand (e.g. resume). No secrets in argv
+/// and no changes to the user's Codex config or to other concurrent chats.
+pub fn codexArgs(a: Allocator, chat: []const u8, env: *std.process.Environ.Map, args: []const []const u8) ![]const []const u8 {
+    const p = readyPort() orelse return args;
+    const url = try std.fmt.allocPrint(a, "mcp_servers.vibe-browser.url=http://127.0.0.1:{d}/mcp/{s}", .{ p, try http.encodeQuery(a, chat) });
+    try env.put("VIBE_BROWSER_TOKEN", &browserToken(chat));
+    return std.mem.concat(a, []const u8, &.{ &.{ "-c", url, "-c", "mcp_servers.vibe-browser.bearer_token_env_var=VIBE_BROWSER_TOKEN" }, args });
+}
+
+/// `--mcp-config` file for one chat (rewritten each launch: the port and token change).
+pub fn configFor(a: Allocator, chat: []const u8) ?[]u8 {
+    const p = readyPort() orelse return null;
     const name = std.mem.concat(a, u8, &.{ fileName(a, chat) catch return null, ".json" }) catch return null;
     const file = core.dataPath(a, &.{ "mcp", name }) catch return null;
     const desktop = @hasDecl(m.desktop, "enabled") and m.desktop.enabled(chat);
@@ -1225,12 +1255,35 @@ test "the server answers over HTTP" {
     try std.testing.expectEqualStrings("2025-03-26", J.str(J.path(iv, &.{ "result", "protocolVersion" })).?);
     try std.testing.expectEqualStrings(BROWSER, J.str(J.path(iv, &.{ "result", "serverInfo", "name" })).?);
 
+    // Codex may use this Web tab, but neither another chat nor another server on the same port.
+    var env = try std.testing.environ.createMap(a);
+    const args = try codexArgs(a, "chat-1", &env, &.{ "resume", "session-id" });
+    try std.testing.expectEqual(@as(usize, 6), args.len);
+    try std.testing.expectEqualStrings("-c", args[0]);
+    try std.testing.expectEqualStrings(try std.mem.concat(a, u8, &.{ "mcp_servers.vibe-browser.url=", url }), args[1]);
+    try std.testing.expectEqualStrings("-c", args[2]);
+    try std.testing.expectEqualStrings("mcp_servers.vibe-browser.bearer_token_env_var=VIBE_BROWSER_TOKEN", args[3]);
+    try std.testing.expectEqualStrings("resume", args[4]);
+    try std.testing.expectEqualStrings("session-id", args[5]);
+    const scoped = [_]http.Header{.{ .name = "Authorization", .value = try std.fmt.allocPrint(a, "Bearer {s}", .{env.get("VIBE_BROWSER_TOKEN").?}) }};
+    try std.testing.expectEqual(@as(u16, 200), (try http.postJson(a, url, &scoped, initialize)).status);
+    const other = try codexArgs(a, "chat 2/é", &env, &.{});
+    try std.testing.expect(std.mem.endsWith(u8, other[1], "/mcp/chat%202%2F%C3%A9"));
+    const other_url = other[1]["mcp_servers.vibe-browser.url=".len..];
+    try std.testing.expectEqual(@as(u16, 401), (try http.postJson(a, other_url, &scoped, initialize)).status);
+    const other_auth = [_]http.Header{.{ .name = "Authorization", .value = try std.fmt.allocPrint(a, "Bearer {s}", .{env.get("VIBE_BROWSER_TOKEN").?}) }};
+    try std.testing.expectEqual(@as(u16, 200), (try http.postJson(a, other_url, &other_auth, initialize)).status);
+    for ([_][]const u8{ "db", "zalo", "office", "desktop", "chats" }) |kind| {
+        const target = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/{s}/chat-1", .{ p, kind });
+        try std.testing.expectEqual(@as(u16, 401), (try http.postJson(a, target, &scoped, initialize)).status);
+    }
+
     // the notification that follows gets no reply
     const note = try http.postJson(a, url, &auth, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
     try std.testing.expectEqual(@as(u16, 202), note.status);
     try std.testing.expectEqual(@as(usize, 0), note.body.len);
 
-    const list = try http.postJson(a, url, &auth, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+    const list = try http.postJson(a, url, &scoped, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
     try std.testing.expectEqual(@as(u16, 200), list.status);
     const tools = J.items(J.path(J.parse(a, list.body), &.{ "result", "tools" }));
     try std.testing.expectEqual(@as(usize, 9), tools.len);

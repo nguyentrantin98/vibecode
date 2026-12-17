@@ -195,6 +195,10 @@ const SpawnOptions = struct {
     /// a chat reopened after a restart: pick its terminal back up in the PTY host when it is
     /// still running there (its screen comes back), else start it as usual
     reattach: ?bool = null,
+
+    fn localAgent(o: SpawnOptions, name: []const u8) bool {
+        return o.host == null and std.mem.eql(u8, o.kind, "claude") and std.mem.eql(u8, agentCmd(o.agent), name);
+    }
 };
 
 /// What the page's channel receives: `{kind:"data",data}` / `{kind:"exit",code}`.
@@ -550,18 +554,20 @@ fn shellArgs(a: Allocator, shell: []const u8, o: SpawnOptions, mcp_config: ?[]co
 
 fn pty_spawn(call: *ipc.Call, args: struct { opts: SpawnOptions, out: ipc.Channel }) !void {
     const a = call.arena;
-    const o = args.opts;
+    var o = args.opts;
     kill(o.id);
     // still running in the PTY host since before the app restarted: pick it back up
     if ((o.reattach orelse false) and startRemote(a, o.id, null, "", null, o.cols, o.rows, .{ .ch = args.out }, null)) return;
 
     // (on another machine: the app's tools and API key stay here)
-    const claude = std.mem.eql(u8, o.kind, "claude") and std.mem.eql(u8, agentCmd(o.agent), "claude") and o.host == null;
+    var env = try core.cleanEnv(a);
+    if (o.localAgent("codex") and @hasDecl(m.mcp, "codexArgs"))
+        o.claudeArgs = try m.mcp.codexArgs(a, o.id, &env, o.claudeArgs orelse &.{});
+    const claude = o.localAgent("claude");
     const mcp_config: ?[]const u8 = if (claude and @hasDecl(m.mcp, "configFor")) m.mcp.configFor(a, o.id) else null;
     const argv = try shellArgs(a, defaultShell(), o, mcp_config);
     // Claude Code keys folder trust by the exact path (`E:/x` ≠ `E:\x`): hand it the native form
     const cwd = if (o.host != null) core.home() else if (core.is_windows) try std.mem.replaceOwned(u8, a, o.cwd, "/", "\\") else o.cwd;
-    var env = try core.cleanEnv(a);
     try env.put("TERM", "xterm-256color");
     try env.put("COLORTERM", "truecolor");
     try env.put("FORCE_COLOR", "1");
@@ -1233,11 +1239,17 @@ test "the shell's command line" {
     try testing.expectEqualStrings(if (win) line else line ++ "; exec pwsh.exe", argv[argv.len - 1]);
 
     o.agent = "codex";
+    try testing.expect(o.localAgent("codex"));
+    try testing.expect(!o.localAgent("claude"));
+    o.host = "me@box";
+    try testing.expect(!o.localAgent("codex"));
+    o.host = null;
     o.claudeArgs = &.{"resume"};
     argv = try shellArgs(a, "pwsh.exe", o, null);
     try testing.expectEqualStrings(if (win) "codex resume" else "codex resume; exec pwsh.exe", argv[argv.len - 1]);
 
     o.kind = "shell";
+    try testing.expect(!o.localAgent("codex"));
     argv = try shellArgs(a, "pwsh.exe", o, null);
     try testing.expectEqual(2, argv.len);
     try testing.expectEqualStrings(if (win) "-NoLogo" else "-l", argv[1]);
@@ -1461,6 +1473,8 @@ test "what PowerShell makes of a quoted agent line" {
 
 test "finding claude" {
     try testInit();
+    // Probing an installed Codex populates the process-wide cleanEnvShared and genuine caches.
+    core.gpa = std.heap.smp_allocator;
     errdefer Page.abandon();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
