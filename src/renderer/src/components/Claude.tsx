@@ -919,7 +919,7 @@ interface Opt {
 
 const MODELS = (t: T): Opt[] => [
   { value: '', label: t('Default', 'Mặc định'), hint: t("Claude Code's choice", 'Claude Code tự chọn') },
-  { value: 'claude-opus-5-5', label: 'Opus 5.5', hint: t('Most capable', 'Mạnh nhất') },
+  { value: 'claude-opus-5-6', label: 'Opus 5.6', hint: t('Most capable', 'Mạnh nhất') },
   { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', hint: t('Fast, strong', 'Nhanh, mạnh') },
   { value: 'claude-haiku-5-5', label: 'Haiku 5.5', hint: t('Fastest', 'Nhanh nhất') },
   { value: 'claude-fable-5-2', label: 'Fable 5.2' }

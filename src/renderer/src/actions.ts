@@ -719,12 +719,12 @@ function addChat(chat: Chat, opts: NewChatOpts): void {
 const agentFlags = (agentId: AgentId | undefined, permissionMode?: string): string[] =>
   permissionMode === 'bypassPermissions' ? agentDef(agentId).yolo : []
 
-/** What every new chat starts with, unless another value was picked last: Opus 5.5, medium effort, bypass permissions. */
-const NEW_CHAT_DEFAULTS = { model: 'claude-opus-5-5', effort: 'medium', permissionMode: 'bypassPermissions' }
+/** What every new chat starts with, unless another value was picked last: Opus 5.6, medium effort, bypass permissions. */
+const NEW_CHAT_DEFAULTS = { model: 'claude-opus-5-6', effort: 'medium', permissionMode: 'bypassPermissions' }
 
 const MODEL_KEY = 'vibe.newChatModel'
 const projectModelKey = (cwd: string): string => `${MODEL_KEY}:${folderKey(cwd)}`
-/** The model last picked in this project, else the one last picked anywhere, else Opus 5.5. */
+/** The model last picked in this project, else the one last picked anywhere, else Opus 5.6. */
 const rememberedModel = (cwd: string): string | undefined =>
   remembered(projectModelKey(cwd), remembered(MODEL_KEY, NEW_CHAT_DEFAULTS.model) ?? '')
 const EFFORT_KEY = 'vibe.newChatEffort'
