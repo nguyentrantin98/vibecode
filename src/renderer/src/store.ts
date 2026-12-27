@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { AgentId } from '../../shared/agents'
-import type { AgentInfo, AppSettings, ClaudeInfo, GitState, Lang, ProjectGroup, WindowState } from '../../shared/types'
+import type { AgentInfo, AppSettings, ClaudeInfo, CodexAccount, GitState, Lang, ProjectGroup, WindowState } from '../../shared/types'
 
 export type ChatStatus = 'starting' | 'working' | 'idle' | 'exited'
 
@@ -30,6 +30,8 @@ export interface Chat {
   desktop?: boolean
   /** the machine the agent runs on, over SSH (`user@server`): `cwd` is a folder there */
   host?: string
+  /** Codex chats: the added Codex account it runs on (its id); undefined = Codex's own login */
+  codexAccount?: string
   /** a shell split under the agent in the chat's column: its terminal id */
   split?: string
   /** the column fills the whole chat area (the others are hidden) */
@@ -56,6 +58,8 @@ interface State {
   claude: ClaudeInfo | null
   /** which coding agents (Claude, Codex, Grok…) are installed */
   agents: AgentInfo[]
+  /** Codex's own login first, then the Codex accounts added in the app */
+  codexAccounts: CodexAccount[]
   /** AI picked as "in use" — a plain New chat starts with it */
   preferredAgent: AgentId | null
   git: GitState
@@ -142,6 +146,7 @@ export const useStore = create<State>((set) => ({
       return null
     }
   })(),
+  codexAccounts: [],
   git: { isRepo: false, root: null, branch: null, files: [] },
   fsTick: 0,
   projects: [],

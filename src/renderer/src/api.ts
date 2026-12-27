@@ -15,6 +15,7 @@ import type {
   WebExtension,
   EditorExt,
   ClaudeApiKey,
+  CodexAccount,
   ClaudeInfo,
   DirEntry,
   ExEntry,
@@ -139,6 +140,14 @@ export const api = {
     apiKey: (): Promise<ClaudeApiKey> => invoke('claude_api_key'),
     /** `key`: a new key ('' removes it, left out keeps the saved one); `on`: Claude chats use it */
     setApiKey: (o: { key?: string; on?: boolean }): Promise<ClaudeApiKey> => invoke('claude_set_api_key', o)
+  },
+  codex: {
+    /** Codex's own folder first, then the accounts added here */
+    accounts: (): Promise<CodexAccount[]> => invoke('codex_accounts'),
+    /** a new, empty account folder (`codex login` then runs in it) */
+    addAccount: (): Promise<CodexAccount> => invoke('codex_account_add'),
+    /** forgets an added account: its login and its chats */
+    removeAccount: (id: string): Promise<void> => invoke('codex_account_remove', { id })
   },
   browser: {
     /** create (hidden) the native page for one Web tab */

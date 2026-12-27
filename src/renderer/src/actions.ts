@@ -4,7 +4,7 @@ import { clearAttachments } from './attachments'
 import { basename, uid, useStore, type Chat, type EditorTab, type WebTab } from './store'
 import { createTerm, disposeTerm, focusTerm, menuShown, onTerminalEvents, readScreen, restartTerm, setTerminalClear, setTerminalTheme, writeToTerm, readScreenTail } from './terminals'
 import { disposeModel, hasUnsaved } from './fileModelsLite'
-import type { ClaudeApiKey, SessionInfo } from '../../shared/types'
+import type { ClaudeApiKey, CodexAccount, SessionInfo } from '../../shared/types'
 import { AGENTS, agentDef, type AgentId } from '../../shared/agents'
 import { tr } from './i18n'
 
@@ -442,14 +442,14 @@ export async function openSession(s: SessionInfo): Promise<void> {
   }
   if (!st().root || !samePath(st().root!, s.projectCwd)) await openFolder(s.projectCwd, { autoChat: false })
   // another agent's chat: that agent picks it back up by its id (`codex resume <id>`)
-  if (agent) newChat({ cwd: s.cwd, agent, args: ['resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true })
+  if (agent) newChat({ cwd: s.cwd, agent, args: ['resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true, codexAccount: s.codexAccount ?? '' })
   else newChat({ cwd: s.cwd, args: ['--resume', s.id], title: s.title, sessionId: s.id, pinnedTitle: true })
 }
 
 /** New chat inside a project from the sidebar tree. */
-export async function newChatIn(projectCwd: string, agent: AgentId): Promise<void> {
+export async function newChatIn(projectCwd: string, agent: AgentId, codexAccount?: string): Promise<void> {
   if (!st().root || !samePath(st().root!, projectCwd)) await openFolder(projectCwd, { autoChat: false })
-  newChatWith(agent)
+  newChatWith(agent, codexAccount)
 }
 
 /** Coding agents found on this machine, in menu order (Claude Code first). */
@@ -477,10 +477,13 @@ export function setDefaultAgent(agent: AgentId): void {
   useStore.setState({ preferredAgent: agent })
 }
 
-/** New chat with an agent picked from a menu; that agent becomes the default for the next plain "New chat". */
-export function newChatWith(agent: AgentId): void {
+/**
+ * New chat with an agent picked from a menu; that agent becomes the default for the next plain "New
+ * chat". `codexAccount`: a Codex chat on that account (else the least busy one).
+ */
+export function newChatWith(agent: AgentId, codexAccount?: string): void {
   setDefaultAgent(agent)
-  newChat({ agent })
+  newChat({ agent, codexAccount })
 }
 
 /** agents being installed from the terminal: looked for until they show up */
@@ -518,8 +521,117 @@ export function installAgent(id: AgentId, then: 'chat' | 'use' = 'chat'): boolea
 }
 
 export async function detectClaude(): Promise<void> {
-  const [claude, agents] = await Promise.all([window.api.claude.detect(), window.api.claude.agents().catch(() => [])])
+  const [claude, agents] = await Promise.all([window.api.claude.detect(), window.api.claude.agents().catch(() => []), loadCodexAccounts()])
   useStore.setState({ claude, agents })
+}
+
+/* ---------------- Codex accounts ---------------- */
+
+/** Codex accounts that hit their usage limit: id → until when new chats leave them out (ms) */
+const codexResting = new Map<string, number>()
+
+export async function loadCodexAccounts(): Promise<CodexAccount[]> {
+  const codexAccounts = await window.api.codex.accounts().catch(() => null)
+  if (codexAccounts) useStore.setState({ codexAccounts })
+  return codexAccounts ?? st().codexAccounts
+}
+
+/** How a Codex account is shown: its email, else its number. */
+export const codexAccountName = (acc: CodexAccount | undefined): string =>
+  acc?.email || (acc?.id ? tr(`Codex account ${acc.id}`, `Tài khoản Codex ${acc.id}`) : tr('Codex (own login)', 'Codex (đăng nhập sẵn)'))
+
+/** The account a Codex chat runs on ('' = Codex's own login). */
+export const codexAccountOf = (c: Chat): CodexAccount | undefined => st().codexAccounts.find((a) => a.id === (c.codexAccount ?? ''))
+
+/** A Codex account named by its id ("own": Codex's own login), its email or the part of it before "@". */
+export function findCodexAccount(ref: string): CodexAccount | undefined {
+  const q = ref.trim().toLowerCase()
+  return st().codexAccounts.find((a) => (a.id ? a.id === q : q === 'own' || q === 'default') || a.email?.toLowerCase() === q || a.email?.toLowerCase().split('@')[0] === q)
+}
+
+/** Codex chats running on each account (by id, '' = own login). */
+export function codexLoad(): Map<string, number> {
+  const load = new Map<string, number>()
+  for (const c of st().chats) if (c.agent === 'codex' && !c.host && c.status !== 'exited') load.set(c.codexAccount ?? '', (load.get(c.codexAccount ?? '') ?? 0) + 1)
+  return load
+}
+
+/** Until when an account sits out after hitting its usage limit (0: it does not). */
+export const codexRestingUntil = (id: string): number => ((codexResting.get(id) ?? 0) > Date.now() ? codexResting.get(id)! : 0)
+
+/** A Codex chat said its account hit the usage limit: new chats leave that account out until it resets. */
+export function codexHitLimit(id: string, forMs: number): void {
+  codexResting.set(id, Date.now() + forMs)
+}
+
+/**
+ * The account a new Codex chat goes on: of the signed-in ones not sitting out a usage limit, the one
+ * running the fewest Codex chats (the own login first on a tie). '' = the own login.
+ */
+export function pickCodexAccount(): string {
+  const signed = st().codexAccounts.filter((a) => a.signedIn)
+  const fresh = signed.filter((a) => !codexRestingUntil(a.id))
+  const pool = fresh.length ? fresh : signed
+  if (pool.length < 2) return pool[0]?.id ?? ''
+  const load = codexLoad()
+  return pool.reduce((best, a) => ((load.get(a.id) ?? 0) < (load.get(best.id) ?? 0) ? a : best)).id
+}
+
+/**
+ * Adds a Codex account: a folder of its own, signed in with `codex login` from a terminal below.
+ * Once it is signed in, new Codex chats spread over it too.
+ */
+export async function addCodexAccount(): Promise<void> {
+  if (!st().root) {
+    window.alert(tr('Open a project folder first: the sign-in runs in a terminal of it.', 'Hãy mở một thư mục project trước: việc đăng nhập chạy trong terminal của nó.'))
+    return
+  }
+  const yes = await window.api.ask(
+    tr(
+      'Add a Codex account?\n\nA terminal below runs "codex login" for the new account and opens the sign-in page in your browser. Sign in there with ANOTHER ChatGPT account (sign out of the first one there, or open the link in a private window).\n\nNew Codex chats (yours and the ones Claude starts) then spread over the accounts.',
+      'Thêm tài khoản Codex?\n\nTerminal bên dưới sẽ chạy "codex login" cho tài khoản mới và mở trang đăng nhập trên trình duyệt. Hãy đăng nhập bằng một tài khoản ChatGPT KHÁC (đăng xuất tài khoản cũ trên trình duyệt, hoặc mở link trong cửa sổ ẩn danh).\n\nSau đó các chat Codex mới (của bạn và do Claude mở) sẽ được chia đều cho các tài khoản.'
+    )
+  )
+  if (!yes) return
+  const acc = await window.api.codex.addAccount()
+  await loadCodexAccounts()
+  signInCodexAccount(acc.id)
+}
+
+/** Runs `codex login` for an added account in a terminal below; the account list follows until it is signed in. */
+export function signInCodexAccount(id: string): void {
+  const sh = newShell({ codexAccount: id })
+  if (!sh) return
+  // (the same pause the shell needs before it takes typing, as installing an agent does)
+  setTimeout(() => writeToTerm(sh, 'codex login\r'), 900)
+  const until = Date.now() + 10 * 60_000
+  const look = async (): Promise<void> => {
+    const list = await loadCodexAccounts()
+    if (list.find((a) => a.id === id)?.signedIn || !list.some((a) => a.id === id)) return
+    if (Date.now() < until) setTimeout(look, 3000)
+  }
+  setTimeout(look, 3000)
+}
+
+/** Forgets an added Codex account (its login and the chats in its folder). */
+export async function removeCodexAccount(id: string): Promise<void> {
+  const acc = st().codexAccounts.find((a) => a.id === id)
+  if (!id || !acc) return
+  if (codexLoad().get(id)) {
+    window.alert(tr(`Close the Codex chats running on ${codexAccountName(acc)} first.`, `Hãy đóng các chat Codex đang chạy trên ${codexAccountName(acc)} trước.`))
+    return
+  }
+  const yes = await window.api.ask(
+    tr(
+      `Remove the Codex account ${codexAccountName(acc)}?\n\nIts sign-in and the Codex chats kept in its folder are deleted (the ChatGPT account itself is not touched).`,
+      `Xoá tài khoản Codex ${codexAccountName(acc)}?\n\nThông tin đăng nhập và các chat Codex lưu trong thư mục của nó sẽ bị xoá (bản thân tài khoản ChatGPT không bị ảnh hưởng).`
+    )
+  )
+  if (!yes) return
+  await window.api.codex.removeAccount(id).catch((e: unknown) => window.alert(String((e as Error)?.message ?? e)))
+  codexResting.delete(id)
+  await loadCodexAccounts()
+  loadSessions()
 }
 
 // Throttled, not debounced: with several chats editing, file events never pause for long, and a
@@ -576,6 +688,8 @@ interface NewChatOpts {
   background?: boolean
   /** on another machine over SSH (`user@server`); `cwd` is a folder there */
   host?: string
+  /** Codex: the account to run on ('' = Codex's own login); left out, the least busy signed-in one */
+  codexAccount?: string
   /** reopening after a restart: the chat keeps its id and takes its terminal back up in the PTY host when it is still running there */
   id?: string
   reattach?: boolean
@@ -587,7 +701,8 @@ interface NewChatOpts {
  */
 const blankChats = new Set<string>()
 
-function findBlankChat(cwd: string, agentId: AgentId): Chat | undefined {
+/** (`codexAccount`: a Codex chat asked for on that account is not answered with one on another) */
+function findBlankChat(cwd: string, agentId: AgentId, codexAccount?: string): Chat | undefined {
   const known = new Set(st().projects.flatMap((g) => g.sessions.map((s) => s.id)))
   return st().chats.find(
     (c) =>
@@ -595,6 +710,7 @@ function findBlankChat(cwd: string, agentId: AgentId): Chat | undefined {
       c.status !== 'exited' &&
       c.status !== 'working' &&
       (c.agent ?? 'claude') === agentId &&
+      (codexAccount === undefined || (c.codexAccount ?? '') === codexAccount) &&
       samePath(c.cwd, cwd) &&
       !(c.sessionId && known.has(c.sessionId))
   )
@@ -609,7 +725,7 @@ export function newChat(opts: NewChatOpts = {}): string | undefined {
   const agent = agentDef(opts.agent ?? (fresh ? defaultAgent() : undefined))
   const blank = fresh && !opts.prompt && !opts.draft && !opts.title
   if (blank) {
-    const reuse = findBlankChat(cwd, agent.id)
+    const reuse = findBlankChat(cwd, agent.id, opts.codexAccount)
     if (reuse) {
       selectChat(reuse.id)
       return reuse.id
@@ -684,6 +800,8 @@ function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: b
   const permissionMode = agent.yolo.length && last === 'bypassPermissions' ? last : undefined
   const args = [...(opts.args ?? []), ...agentFlags(agentId, permissionMode)]
   const n = st().chats.filter((c) => c.agent === agentId).length + 1
+  // (on another machine Codex signs in there)
+  const codexAccount = agentId === 'codex' && !opts.host ? (opts.codexAccount ?? pickCodexAccount()) || undefined : undefined
   const chat: Chat = {
     id: opts.id ?? 'chat-' + uid(),
     title: opts.title ?? `${basename(cwd)} : ${agent.label} ${n}`,
@@ -698,10 +816,11 @@ function newAgentChat(cwd: string, agentId: AgentId, opts: NewChatOpts, blank: b
     sessionId: opts.sessionId,
     claudeArgs: args,
     host: opts.host,
+    codexAccount,
     permissionMode
   }
   if (blank) blankChats.add(chat.id)
-  createTerm({ id: chat.id, cwd, kind: 'claude', agent: agentId, claudeArgs: args, host: opts.host, reattach: opts.reattach })
+  createTerm({ id: chat.id, cwd, kind: 'claude', agent: agentId, claudeArgs: args, host: opts.host, codexAccount, reattach: opts.reattach })
   addChat(chat, opts)
   return chat.id
 }
@@ -1098,7 +1217,7 @@ export async function removeWorktree(chatId: string): Promise<void> {
 
 /* The open chats are remembered: after a restart they come back, each picking its conversation back up. */
 const OPEN_CHATS_KEY = 'vibe.openChats'
-type SavedChat = Pick<Chat, 'id' | 'cwd' | 'title' | 'pinnedTitle' | 'agent' | 'sessionId' | 'model' | 'effort' | 'permissionMode' | 'desktop' | 'host'> & { active?: boolean }
+type SavedChat = Pick<Chat, 'id' | 'cwd' | 'title' | 'pinnedTitle' | 'agent' | 'sessionId' | 'model' | 'effort' | 'permissionMode' | 'desktop' | 'host' | 'codexAccount'> & { active?: boolean }
 
 let savedChatsJson = ''
 useStore.subscribe((s, prev) => {
@@ -1115,6 +1234,7 @@ useStore.subscribe((s, prev) => {
     permissionMode: c.permissionMode,
     desktop: c.desktop,
     host: c.host,
+    codexAccount: c.codexAccount,
     active: c.id === s.activeChatId || undefined
   }))
   const json = JSON.stringify(list)
@@ -1149,7 +1269,7 @@ export async function restoreChats(): Promise<number> {
     const agent = c.agent ?? 'claude'
     const s = c.sessionId ? sessions.get(c.sessionId) : undefined
     const live = !!c.id && alive.has(c.id) && !st().chats.some((x) => x.id === c.id)
-    const base = { cwd: c.cwd, title: c.title, pinnedTitle: c.pinnedTitle, sessionId: c.sessionId, agent, host: c.host, ...(live ? { id: c.id, reattach: true } : {}) }
+    const base = { cwd: c.cwd, title: c.title, pinnedTitle: c.pinnedTitle, sessionId: c.sessionId, agent, host: c.host, codexAccount: c.codexAccount ?? '', ...(live ? { id: c.id, reattach: true } : {}) }
     if (c.host && !live) {
       // on another machine: its conversations are listed there, not here; pick it back up the way a restart does
       const args = agent === 'claude' ? (c.sessionId ? ['--resume', c.sessionId] : ['--continue']) : agent === 'codex' && c.sessionId ? ['resume', c.sessionId] : agentDef(agent).resume
@@ -1186,16 +1306,18 @@ function forgetTerm(id: string): void {
 
 /* ---------------- Shells (bottom panel) ---------------- */
 
-export function newShell(): void {
+/** A terminal in the bottom panel (`codexAccount`: Codex in it uses that account); its id. */
+export function newShell(opts: { codexAccount?: string } = {}): string | undefined {
   const root = st().root
   if (!root) return
   const id = 'sh-' + uid()
-  createTerm({ id, cwd: root, kind: 'shell' })
+  createTerm({ id, cwd: root, kind: 'shell', codexAccount: opts.codexAccount })
   useStore.setState((s) => ({
     shells: [...s.shells, { id, title: 'terminal', cwd: root, exited: false }],
     activeShellId: id,
     bottomOpen: true
   }))
+  return id
 }
 
 export function closeShell(id: string): void {
@@ -1213,7 +1335,10 @@ export function closeShell(id: string): void {
 
 export function toggleBottom(): void {
   const s = st()
-  if (!s.bottomOpen && s.shells.length === 0) return newShell()
+  if (!s.bottomOpen && s.shells.length === 0) {
+    newShell()
+    return
+  }
   useStore.setState({ bottomOpen: !s.bottomOpen })
 }
 

@@ -65,6 +65,8 @@ export interface PtySpawnOptions {
   claudeArgs?: string[]
   /** run the agent on this machine over SSH (`user@server`); `cwd` is a folder there */
   host?: string
+  /** an added Codex account (its id): Codex runs with that account's folder as CODEX_HOME */
+  codexAccount?: string
   cols: number
   rows: number
   /** a chat reopened after a restart: take its terminal back up in the PTY host if it is still running there, else start it */
@@ -83,6 +85,8 @@ export interface SessionInfo {
   cwdExists: boolean
   /** the coding agent whose chat this is, when it is not Claude Code (Codex's own history) */
   agent?: AgentId | null
+  /** a Codex chat of an added Codex account: its id (null = Codex's own folder) */
+  codexAccount?: string | null
 }
 
 export interface ProjectGroup {
@@ -189,6 +193,18 @@ export interface ClaudeApiKey {
   hint: string | null
   /** new (and restarted) Claude chats start with it */
   on: boolean
+}
+
+/** One Codex (ChatGPT) account: a Codex folder of its own, with its login and its chats */
+export interface CodexAccount {
+  /** '' = Codex's own folder (~/.codex); else an account added in VIBE CODE */
+  id: string
+  /** its CODEX_HOME */
+  home: string
+  email?: string | null
+  /** "plus", "pro", "team"… or "api key" */
+  plan?: string | null
+  signedIn: boolean
 }
 
 export interface AgentInfo {

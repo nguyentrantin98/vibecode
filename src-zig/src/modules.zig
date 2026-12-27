@@ -24,6 +24,7 @@ pub const secure = if (enabled("secure")) @import("secure.zig") else struct {};
 pub const appcmds = if (enabled("appcmds")) @import("appcmds.zig") else struct {};
 pub const windowing = if (enabled("windowing")) @import("windowing.zig") else struct {};
 pub const pty = if (enabled("pty")) @import("pty.zig") else struct {};
+pub const codexacc = if (enabled("codexacc")) @import("codexacc.zig") else struct {};
 pub const plugins = if (enabled("plugins")) @import("plugins.zig") else struct {};
 pub const mcp = if (enabled("mcp")) @import("mcp.zig") else struct {};
 pub const browser = if (enabled("browser")) @import("browser.zig") else struct {};
@@ -51,7 +52,7 @@ pub const remote = if (enabled("remote")) @import("remote.zig") else struct {};
 
 /// in start-up order
 pub const all = .{
-    hostcmds, settings, secure,     appcmds,    windowing,  pty,   plugins, mcp,
+    hostcmds, settings, secure,     appcmds,    windowing,  pty,   codexacc, plugins, mcp,
     browser,  adblock,  extensions, webdata,    sessions,   dbx,   desktop, gmail,
     office,   chats,    onlyoffice, zalo,     zalo_tasks, toast,      capture, fsx,   fsearch,
     git,      thermal, audio, remote, editorext,

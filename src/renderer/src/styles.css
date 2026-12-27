@@ -5182,6 +5182,21 @@ html:lang(vi) .xterm-host.drop-hover::after { content: 'Thả vào để đính 
 .agent-menu .menu-item.missing .menu-item-main {
   color: var(--text-faint);
 }
+/* a Codex account: its chat button, and the × that removes it */
+.agent-menu .menu-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.agent-menu .menu-row .menu-item {
+  flex: 1;
+  min-width: 0;
+}
+.agent-menu .menu-row .menu-item-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .no-chat-agents {
   margin-top: 8px;
 }

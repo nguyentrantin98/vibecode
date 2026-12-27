@@ -29,7 +29,8 @@ import {
   toggleDesktop,
   toggleSplit,
   toggleZoom,
-  setClaudeApiKey
+  setClaudeApiKey,
+  codexAccountName
 } from '../actions'
 import { attachTerm, detachTerm, fitTerm, focusTerm, writeToTerm } from '../terminals'
 import { Logo, StatusDot, statusText } from './icons'
@@ -322,7 +323,7 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
         >
           {chat.host ? `${chat.host}:${project}` : project}
         </span>
-        {!isClaude && <span className="chat-agent">{agentDef(chat.agent).label}</span>}
+        {!isClaude && <AgentBadge chat={chat} />}
         <ChatTitle place="title" chatId={id} title={chat.title} className="chat-col-title" />
         <div className="chat-col-actions">
           {chat.status === 'exited' && (
@@ -348,7 +349,7 @@ function ChatColumn(props: { id: string; cols: React.RefObject<HTMLDivElement | 
             className="icon-btn"
             size={15}
             title={t(`New chat in ${project} — right-click to pick another AI`, `Chat mới trong ${project} — chuột phải để chọn AI khác`)}
-            onPick={(agent) => void newChatIn(chat.cwd, agent)}
+            onPick={(agent, account) => void newChatIn(chat.cwd, agent, account)}
           />
           <button className="icon-btn" title={t('Close chat (it stays in the sidebar history)', 'Đóng chat (vẫn còn trong lịch sử ở thanh bên)')} onClick={() => closeChat(id)}>
             <X size={15} />
@@ -592,6 +593,21 @@ function TokenMenu({ chat, at, onClose }: { chat: Chat; at: { left: number; bott
         </button>
       </div>
     </div>
+  )
+}
+
+/** The agent of a chat that is not Claude Code; a Codex chat also names its account when there are several. */
+function AgentBadge({ chat }: { chat: Chat }): React.JSX.Element {
+  const t = useT()
+  const accounts = useStore((s) => s.codexAccounts)
+  const label = agentDef(chat.agent).label
+  const acc = chat.agent === 'codex' && !chat.host && accounts.length > 1 ? accounts.find((a) => a.id === (chat.codexAccount ?? '')) : undefined
+  if (!acc) return <span className="chat-agent">{label}</span>
+  const name = codexAccountName(acc)
+  return (
+    <span className="chat-agent" title={t(`Runs on the Codex account ${name}`, `Chạy trên tài khoản Codex ${name}`)}>
+      {label} · {name.split('@')[0]}
+    </span>
   )
 }
 

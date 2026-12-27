@@ -6,7 +6,7 @@ import './api'
 import type { ChatItem } from '../../shared/types'
 import { AGENTS, agentDef, type AgentId } from '../../shared/agents'
 import { useStore, basename, type Chat } from './store'
-import { closeChat, installedAgents, newChat } from './actions'
+import { closeChat, codexAccountName, codexAccountOf, codexHitLimit, codexLoad, codexRestingUntil, findCodexAccount, installedAgents, loadCodexAccounts, newChat } from './actions'
 import { readScreen, sendPrompt, writeToTerm } from './terminals'
 
 const st = useStore.getState
@@ -100,6 +100,33 @@ async function waitDone(id: string, timeoutS: number, sent = false): Promise<str
   return 'timeout'
 }
 
+/** Codex's "You've hit your usage limit … try again in 2 days 3 hours" on the end of a screen. */
+const LIMIT_RE = /hit your usage limit|usage limit (?:has been )?reached/i
+
+/** How long the limit lasts by what Codex says ("try again in 1 day 2 hours"), else an hour. */
+function limitFor(screen: string): number {
+  const said = /try again in ([^.\n]+)/i.exec(screen)?.[1] ?? ''
+  const unit: Record<string, number> = { day: 864e5, hour: 36e5, minute: 6e4, min: 6e4, second: 1e3, sec: 1e3 }
+  let ms = 0
+  for (const [, n, u] of said.matchAll(/(\d+)\s*(day|hour|minute|min|second|sec)/gi)) ms += Number(n) * unit[u.toLowerCase()]
+  return ms || 36e5
+}
+
+/** A Codex chat whose turn ended on its account's usage limit: new chats leave that account out for a while. */
+function noteLimit(c: Chat): boolean {
+  if (c.agent !== 'codex' || c.host) return false
+  const end = screenText(c.id, 12)
+  if (!LIMIT_RE.test(end)) return false
+  codexHitLimit(c.codexAccount ?? '', limitFor(end))
+  return true
+}
+
+/** "Codex · a@b.com" for a Codex chat (when there are several accounts), else the agent's name. */
+function agentLabel(c: Chat): string {
+  const label = agentDef(c.agent).label
+  return c.agent === 'codex' && !c.host && st().codexAccounts.length > 1 ? `${label} · ${codexAccountName(codexAccountOf(c))}` : label
+}
+
 /** One transcript item as a line or two of text. */
 function itemText(it: ChatItem): string {
   if (it.kind === 'user') return `[user] ${it.text}`
@@ -139,7 +166,23 @@ async function report(id: string, state: string): Promise<string> {
   if (state === 'timeout') return head
   if (state === 'needs-you') return `${head}\n\nIt stopped on a question (answer with chat_keys, e.g. "1"):\n${screenText(id, 30)}`
   if (state === 'exited') return `${head}\n\n${screenText(id, 30)}`
-  return `${head}\n\n${await lastAnswer(c)}`
+  const limit = noteLimit(c)
+    ? `\n\n${codexAccountName(codexAccountOf(c))} hit its Codex usage limit: start the task again with chat_start (agent "codex"), which puts it on another account${st().codexAccounts.filter((a) => a.signedIn).length > 1 ? '' : ' — but no other Codex account is signed in (the user can add one from the New chat menu)'}.`
+    : ''
+  return `${head}\n\n${await lastAnswer(c)}${limit}`
+}
+
+/** The Codex accounts and how many chats each runs (nothing when there is only Codex's own login). */
+function codexAccounts(): string {
+  const accounts = st().codexAccounts
+  if (accounts.length < 2) return ''
+  const load = codexLoad()
+  const lines = accounts.map((a) => {
+    const resting = codexRestingUntil(a.id)
+    const state = !a.signedIn ? 'not signed in' : resting ? `hit its usage limit (until about ${new Date(resting).toLocaleString()})` : 'ready'
+    return `${codexAccountName(a)} [id ${a.id || 'own'}]${a.plan ? ` · ${a.plan}` : ''} · ${load.get(a.id) ?? 0} Codex chats · ${state}`
+  })
+  return `\n\nCodex accounts (chat_start's \`account\`; by default a new Codex chat goes on the ready one running the fewest):\n${lines.join('\n')}`
 }
 
 const KEYS: Record<string, string> = {
@@ -161,14 +204,16 @@ const KEYS: Record<string, string> = {
 async function run(caller: string, tool: string, args: Record<string, unknown>): Promise<string> {
   switch (tool) {
     case 'chat_list': {
+      await loadCodexAccounts()
       const chats = st().chats
-      if (!chats.length) return 'No chats are open.'
+      if (!chats.length) return `No chats are open.${codexAccounts()}`
       return chats
         .map((c) => {
           const marks = [c.id === caller && 'you', startedBy.get(c.id) === caller && 'started by you'].filter(Boolean)
-          return `${c.id} · "${c.title}" · ${agentDef(c.agent).label} · ${statusOf(c)} · ${c.cwd}${marks.length ? ` (${marks.join(', ')})` : ''}`
+          return `${c.id} · "${c.title}" · ${agentLabel(c)} · ${statusOf(c)} · ${c.cwd}${marks.length ? ` (${marks.join(', ')})` : ''}`
         })
         .join('\n')
+        .concat(codexAccounts())
     }
 
     case 'chat_start': {
@@ -177,6 +222,16 @@ async function run(caller: string, tool: string, args: Record<string, unknown>):
       const agent = (typeof args.agent === 'string' && args.agent ? args.agent : 'claude') as AgentId
       if (!AGENTS.some((a) => a.id === agent)) throw new Error(`Unknown agent "${agent}". One of: ${AGENTS.map((a) => a.id).join(', ')}.`)
       if (!installedAgents().includes(agent)) throw new Error(`${agentDef(agent).label} is not installed on this machine (${agentDef(agent).install}). Installed: ${installedAgents().join(', ')}.`)
+      const accountRef = typeof args.account === 'string' ? args.account.trim() : ''
+      let codexAccount: string | undefined
+      // (an account signed in from a terminal since is counted in)
+      if (agent === 'codex') await loadCodexAccounts()
+      if (accountRef && agent === 'codex') {
+        const acc = findCodexAccount(accountRef)
+        if (!acc) throw new Error(`No Codex account "${accountRef}".${codexAccounts()}`)
+        if (!acc.signedIn) throw new Error(`${codexAccountName(acc)} is not signed in yet.`)
+        codexAccount = acc.id
+      }
       let cwd = typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd.trim() : (chatById(caller)?.cwd ?? st().root)
       if (!cwd) throw new Error('No project folder: pass `cwd`.')
       const branch = typeof args.worktree === 'string' ? args.worktree.trim() : ''
@@ -184,13 +239,15 @@ async function run(caller: string, tool: string, args: Record<string, unknown>):
       const given = typeof args.title === 'string' ? args.title.trim() : ''
       // (a title also keeps it from reusing a blank chat the user opened)
       const title = given || `${basename(cwd)} : ${agentDef(agent).label} ${st().chats.filter((c) => (c.agent ?? 'claude') === agent).length + 1}`
-      const id = newChat({ cwd, agent, title, pinnedTitle: !!given, background: true })
+      const id = newChat({ cwd, agent, title, pinnedTitle: !!given, background: true, codexAccount })
       if (!id) throw new Error('The chat could not be opened.')
       startedBy.set(id, caller)
       await whenReady(id)
       sendPrompt(id, prompt, [])
       const where = branch ? ` in a new worktree on branch ${branch}: ${cwd}` : ` in ${cwd}`
-      if (args.wait !== true) return `Started ${id} ("${title}", ${agentDef(agent).label})${where}, and sent it the task. chat_wait waits for its answer.`
+      const made = chatById(id)
+      const label = made ? agentLabel(made) : agentDef(agent).label
+      if (args.wait !== true) return `Started ${id} ("${title}", ${label})${where}, and sent it the task. chat_wait waits for its answer.`
       return `Started ${id}${where}.\n\n${await report(id, await waitDone(id, timeoutOf(args.timeout), true))}`
     }
 

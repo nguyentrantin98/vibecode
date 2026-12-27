@@ -45,6 +45,8 @@ pub const SessionInfo = struct {
     cwdExists: bool,
     /// the coding agent whose chat this is, when it is not Claude Code: "codex" (a literal, not owned)
     agent: ?[]const u8 = null,
+    /// a Codex chat of an added account (codexacc.zig): its id (not owned, never cached)
+    codexAccount: ?[]const u8 = null,
 
     fn clone(s: SessionInfo, a: Allocator) !SessionInfo {
         var c = s;
@@ -433,6 +435,8 @@ const Job = struct {
     dir: []const u8,
     /// a Codex rollout, not a Claude transcript
     codex: bool = false,
+    /// the added Codex account whose folder it is in (null: Codex's own folder)
+    account: ?[]const u8 = null,
 };
 
 /// Unchanged files are a cache hit (one stat); a cold start reads them on a few threads.
@@ -456,7 +460,9 @@ const Readers = struct {
             const info = (read catch continue) orelse continue;
             r.mutex.lock();
             defer r.mutex.unlock();
-            r.found.append(r.a, info.clone(r.a) catch continue) catch {};
+            var own = info.clone(r.a) catch continue;
+            own.codexAccount = job.account;
+            r.found.append(r.a, own) catch {};
         }
     }
 };
@@ -482,7 +488,12 @@ fn listSessions(a: Allocator) ![]const ProjectGroup {
         }
     } else |_| {}
     // Codex's chats, one file each
-    if (codexHome(a)) |home| try rolloutJobs(a, try std.fs.path.join(a, &.{ home, "sessions" }), 0, &jobs) else |_| {}
+    const homes = try codexHomes(a);
+    for (homes) |h| {
+        const from = jobs.items.len;
+        try rolloutJobs(a, try std.fs.path.join(a, &.{ h.home, "sessions" }), 0, &jobs);
+        for (jobs.items[from..]) |*j| j.account = h.account;
+    }
 
     // files that are gone drop out of the cache
     {
@@ -511,19 +522,25 @@ fn listSessions(a: Allocator) ![]const ProjectGroup {
     }
     // Codex's chats go under the same projects. Its database knows them best (the name it gave
     // each, the archived ones); a rollout file only speaks for a chat the database does not have
-    // (a Codex from before it kept one).
-    if (codexDb(a)) |db| {
+    // (a Codex from before it kept one). Each account's folder has a database of its own.
+    {
         var known: std.StringHashMapUnmanaged(void) = .empty;
-        if (codexSessions(a, db, &known)) |list| {
-            var n: usize = 0;
-            for (readers.found.items) |x| {
-                if (x.agent != null and known.contains(x.id)) continue;
-                readers.found.items[n] = x;
-                n += 1;
-            }
-            readers.found.shrinkRetainingCapacity(n);
-            try readers.found.appendSlice(a, list);
-        } else |_| {}
+        var from_db: std.ArrayList(SessionInfo) = .empty;
+        for (homes) |h| {
+            const db = codexDb(a, h.home) orelse continue;
+            const list = codexSessions(a, db, &known) catch continue;
+            const from = from_db.items.len;
+            try from_db.appendSlice(a, list);
+            for (from_db.items[from..]) |*s| s.codexAccount = h.account;
+        }
+        var n: usize = 0;
+        for (readers.found.items) |x| {
+            if (x.agent != null and known.contains(x.id)) continue;
+            readers.found.items[n] = x;
+            n += 1;
+        }
+        readers.found.shrinkRetainingCapacity(n);
+        try readers.found.appendSlice(a, from_db.items);
     }
     const all = readers.found.items;
     // newest first, so a group takes its folder spelling from its latest session
@@ -582,6 +599,18 @@ fn codexHome(a: Allocator) ![]const u8 {
     return std.fs.path.join(a, &.{ core.home(), ".codex" });
 }
 
+const CodexHome = struct { home: []const u8, account: ?[]const u8 = null };
+
+/// Codex's own folder, then the folder of each Codex account added in the app (codexacc.zig).
+fn codexHomes(a: Allocator) ![]const CodexHome {
+    var out: std.ArrayList(CodexHome) = .empty;
+    if (codexHome(a)) |h| try out.append(a, .{ .home = h }) else |_| {}
+    if (builtin.is_test or !@hasDecl(m.codexacc, "list")) return out.items;
+    const accounts = m.codexacc.list(a) catch return out.items;
+    for (accounts) |acc| if (acc.id.len > 0) try out.append(a, .{ .home = acc.home, .account = acc.id });
+    return out.items;
+}
+
 /// `<n>` of "state_<n>.sqlite".
 fn stateVersion(name: []const u8) ?u32 {
     const head = "state_";
@@ -593,8 +622,7 @@ fn stateVersion(name: []const u8) ?u32 {
 /// Codex (the CLI, its desktop app and its IDE extension share it) keeps its conversations in
 /// `state_<n>.sqlite`, table `threads`; `<n>` grows with its schema. The newest one, or null
 /// where Codex was never used.
-fn codexDb(a: Allocator) ?[]const u8 {
-    const home = codexHome(a) catch return null;
+fn codexDb(a: Allocator, home: []const u8) ?[]const u8 {
     var dir = Dir.cwd().openDir(core.io, home, .{ .iterate = true }) catch return null;
     defer dir.close(core.io);
     var best: ?u32 = null;
@@ -1627,7 +1655,7 @@ test "session list: titles, groups and the cache" {
     try testing.expectEqual(@as(i64, 1_735_787_045_000), s1.created);
     try testing.expectEqual(@as(i64, 1_735_787_100_000), s1.updated);
     try testing.expectEqualStrings(
-        try std.fmt.allocPrint(a, "{{\"id\":\"s1\",\"title\":\"fix the bug\",\"cwd\":{s},\"projectCwd\":{s},\"created\":1735787045000,\"updated\":1735787100000,\"cwdExists\":false,\"agent\":null}}", .{ repo_json, repo_json }),
+        try std.fmt.allocPrint(a, "{{\"id\":\"s1\",\"title\":\"fix the bug\",\"cwd\":{s},\"projectCwd\":{s},\"created\":1735787045000,\"updated\":1735787100000,\"cwdExists\":false,\"agent\":null,\"codexAccount\":null}}", .{ repo_json, repo_json }),
         try core.toJson(a, s1),
     );
 
@@ -1944,7 +1972,7 @@ test "Codex's chats are listed with Claude's" {
     try testing.expectEqual(@as(i64, 1_790_741_406_123), toMs(1_790_741_406_123));
 
     // no Codex here: only Claude's (none)
-    try testing.expect(codexDb(a) == null);
+    try testing.expect(codexDb(a, try codexHome(a)) == null);
     try testing.expectEqual(@as(usize, 0), (try listSessions(a)).len);
 
     const home = try codexHome(a);
@@ -1967,7 +1995,7 @@ test "Codex's chats are listed with Claude's" {
         , .{ repo, repo, repo }, 0);
         try testing.expectEqual(sq.SQLITE_OK, sq.sqlite3_exec(db, sql.ptr, null, null, null));
     }
-    try testing.expectEqualStrings(file, codexDb(a).?);
+    try testing.expectEqualStrings(file, codexDb(a, try codexHome(a)).?);
 
     const list = try listSessions(a);
     try testing.expectEqual(@as(usize, 2), list.len);

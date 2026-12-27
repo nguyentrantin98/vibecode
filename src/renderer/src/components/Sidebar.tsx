@@ -327,7 +327,7 @@ function ProjectsTree(): React.JSX.Element {
                 className="icon-btn tiny proj-add"
                 size={14}
                 title={t(`New chat in ${g.name} — right-click to pick another AI`, `Chat mới trong ${g.name} — chuột phải để chọn AI khác`)}
-                onPick={(agent) => newChatIn(g.cwd, agent)}
+                onPick={(agent, account) => newChatIn(g.cwd, agent, account)}
               />
             </div>
             <Collapse open={open}>

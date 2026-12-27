@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { AGENTS, type AgentDef, type AgentId } from '../../../shared/agents'
+import type { CodexAccount } from '../../../shared/types'
 import { useStore } from '../store'
-import { defaultAgent, installAgent, newRemoteChat } from '../actions'
+import { addCodexAccount, codexAccountName, codexLoad, codexRestingUntil, defaultAgent, installAgent, loadCodexAccounts, newRemoteChat, removeCodexAccount, signInCodexAccount } from '../actions'
 import { useT, type T } from '../i18n'
 
 /**
@@ -51,15 +52,96 @@ export async function installMissing(a: AgentDef, t: T, then: 'chat' | 'use'): P
 }
 
 /**
+ * The Codex accounts in the new-chat menu: a Codex chat on one of them, sign one in again, remove an
+ * added one, add another. New Codex chats otherwise go on the least busy one by themselves.
+ */
+function CodexAccounts(props: { accounts: CodexAccount[]; onPick: (id: string) => void; onDone: () => void }): React.JSX.Element {
+  const { accounts, onPick, onDone } = props
+  const t = useT()
+  const load = codexLoad()
+  return (
+    <>
+      <div className="menu-sep">{t('Codex accounts', 'Tài khoản Codex')}</div>
+      {accounts.length > 1 &&
+        accounts.map((acc) => {
+          const n = load.get(acc.id) ?? 0
+          const resting = codexRestingUntil(acc.id)
+          const sub = !acc.signedIn
+            ? t('not signed in · sign in', 'chưa đăng nhập · đăng nhập')
+            : resting
+              ? t(`usage limit · until ${new Date(resting).toLocaleTimeString()}`, `hết lượt · đến ${new Date(resting).toLocaleTimeString()}`)
+              : t(`${n} chat${n === 1 ? '' : 's'}`, `${n} chat`) + (acc.plan ? ` · ${acc.plan}` : '')
+          return (
+            <div key={acc.id || '_'} className="menu-row">
+              <button
+                className={`menu-item${acc.signedIn ? '' : ' missing'}`}
+                title={
+                  acc.signedIn
+                    ? t(`Start a Codex chat on ${codexAccountName(acc)}\n${acc.home}`, `Bắt đầu chat Codex trên ${codexAccountName(acc)}\n${acc.home}`)
+                    : t('Sign this account in (codex login in a terminal below)', 'Đăng nhập tài khoản này (codex login trong terminal bên dưới)')
+                }
+                onClick={() => {
+                  if (acc.signedIn) return onPick(acc.id)
+                  onDone()
+                  if (acc.id) signInCodexAccount(acc.id)
+                }}
+              >
+                <span className="menu-item-main">{codexAccountName(acc)}</span>
+                <span className="menu-item-sub">{sub}</span>
+              </button>
+              {acc.id && (
+                <button
+                  className="icon-btn tiny"
+                  title={t('Remove this Codex account', 'Xoá tài khoản Codex này')}
+                  onClick={() => {
+                    onDone()
+                    void removeCodexAccount(acc.id)
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )
+        })}
+      <button
+        className="menu-item"
+        title={t(
+          'Sign in one more ChatGPT account for Codex: new Codex chats (yours and the ones Claude starts) spread over the accounts, and one that hits its usage limit is left out',
+          'Đăng nhập thêm một tài khoản ChatGPT cho Codex: các chat Codex mới (của bạn và do Claude mở) được chia đều cho các tài khoản, tài khoản nào hết lượt sẽ được bỏ qua'
+        )}
+        onClick={() => {
+          onDone()
+          void addCodexAccount()
+        }}
+      >
+        <span className="menu-item-main">{t('Add Codex account…', 'Thêm tài khoản Codex…')}</span>
+      </button>
+    </>
+  )
+}
+
+/**
  * "+" that starts a chat right away with the default agent (picked in the status bar).
  * Right-click opens the agent list: Claude Code, Codex, Grok, Gemini… — clicking one that isn't
  * installed installs it from a terminal (no folder open: copies its install command). With no agent installed, click opens the list too.
+ * With Codex installed it also lists the Codex accounts (a chat on one of them) and adds one.
  */
-export function NewChatMenu(props: { title: string; className?: string; size?: number; disabled?: boolean; onPick: (agent: AgentId) => void }): React.JSX.Element {
+export function NewChatMenu(props: {
+  title: string
+  className?: string
+  size?: number
+  disabled?: boolean
+  /** `codexAccount`: a Codex chat on that account (left out: the least busy one) */
+  onPick: (agent: AgentId, codexAccount?: string) => void
+}): React.JSX.Element {
   const { title, className = 'icon-btn accent', size = 16, disabled, onPick } = props
   const t = useT()
   const agents = useStore((s) => s.agents)
   const claudeFound = useStore((s) => !!s.claude?.found)
+  const codexAccounts = useStore((s) => s.codexAccounts)
+  // (re-rendered as chats come and go: how many each account runs)
+  useStore((s) => s.chats)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -81,6 +163,10 @@ export function NewChatMenu(props: { title: string; className?: string; size?: n
       left: Math.max(4, Math.min(at.x - r.width, window.innerWidth - r.width - 4)),
       top: at.y + r.height > window.innerHeight - 4 ? Math.max(4, at.y - r.height - 30) : at.y
     })
+  }, [at])
+
+  useEffect(() => {
+    if (at) void loadCodexAccounts()
   }, [at])
 
   useEffect(() => {
@@ -155,6 +241,7 @@ export function NewChatMenu(props: { title: string; className?: string; size?: n
                 </button>
               )
             })}
+            {found('codex') && <CodexAccounts accounts={codexAccounts} onPick={(id) => (setAt(null), onPick('codex', id))} onDone={() => setAt(null)} />}
             {def && (
               <>
                 <div className="menu-sep">{t('Elsewhere', 'Nơi khác')}</div>

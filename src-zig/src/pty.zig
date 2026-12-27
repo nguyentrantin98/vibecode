@@ -190,6 +190,8 @@ const SpawnOptions = struct {
     claudeArgs: ?[]const []const u8 = null,
     /// the agent runs on this machine over SSH (`user@server`); `cwd` is a folder there
     host: ?[]const u8 = null,
+    /// an added Codex account (codexacc.zig): Codex runs with its folder as CODEX_HOME
+    codexAccount: ?[]const u8 = null,
     cols: u16,
     rows: u16,
     /// a chat reopened after a restart: pick its terminal back up in the PTY host when it is
@@ -571,6 +573,8 @@ fn pty_spawn(call: *ipc.Call, args: struct { opts: SpawnOptions, out: ipc.Channe
     try env.put("TERM", "xterm-256color");
     try env.put("COLORTERM", "truecolor");
     try env.put("FORCE_COLOR", "1");
+    // its login and its chats are in that account's own folder (a shell too: `codex login` there)
+    if (o.host == null and @hasDecl(m.codexacc, "homeFor")) if (o.codexAccount) |acc| if (m.codexacc.homeFor(a, acc)) |home| try env.put("CODEX_HOME", home);
     // the API key the user turned on for when the plan's limit is reached
     if (claude and @hasDecl(m.appcmds, "claudeApiKey")) if (m.appcmds.claudeApiKey(a, &env)) |key| try env.put("ANTHROPIC_API_KEY", key);
 

@@ -18,6 +18,7 @@ pub const INSTRUCTIONS: []const u8 = "Work with the other chats open in VIBE COD
     "chat_list shows every chat with its status: working, idle (finished, waiting for a new message), needs-you (stopped on a numbered question: answer it with chat_keys), starting, exited. " ++
     "To delegate: chat_start (a new chat, with its first message; `worktree` gives it its own git worktree on a new branch so it does not edit the same files as you), then chat_wait, then read what it did (chat_wait returns its last answer). " ++
     "chat_send sends a follow-up message to a chat. A chat is named by its id or its title. " ++
+    "Several Codex accounts may be signed in (chat_list lists them and how many chats each runs): new Codex chats spread over them on their own, so several Codex chats can work in parallel without one account's usage limit stopping them all; when a Codex chat hits its account's usage limit, start the task again in a new Codex chat (it goes on another account). " ++
     "Do not send messages to, answer questions of, or close chats the user is working in unless they asked you to; chat_close only closes chats you started. " ++
     "A wait has a timeout: when it runs out the other chat is still working — call chat_wait again; do not send the message again.";
 
@@ -25,7 +26,7 @@ const tools_json =
     \\[
     \\  {
     \\    "name": "chat_list",
-    \\    "description": "The chats open in VIBE CODE: id, title, agent, project folder, status (working · idle · needs-you · starting · exited), and which one is you and which ones you started.",
+    \\    "description": "The chats open in VIBE CODE: id, title, agent (and Codex account), project folder, status (working · idle · needs-you · starting · exited), and which one is you and which ones you started. Then the Codex accounts, with how many chats each runs.",
     \\    "inputSchema": { "type": "object", "properties": {} }
     \\  },
     \\  {
@@ -36,6 +37,7 @@ const tools_json =
     \\      "properties": {
     \\        "prompt": { "type": "string", "description": "first message: the whole task, with everything the other agent needs to know (it does not see this conversation)" },
     \\        "agent": { "type": "string", "enum": ["claude", "codex", "gemini", "grok", "qwen", "copilot", "opencode"], "description": "default: claude" },
+    \\        "account": { "type": "string", "description": "Codex only: the Codex account to run on (its email or id, as chat_list shows). Default: the signed-in account running the fewest Codex chats, skipping any that hit its usage limit" },
     \\        "title": { "type": "string", "description": "short name for the chat, e.g. \"reviewer\" (used to address it later)" },
     \\        "cwd": { "type": "string", "description": "project folder (default: this chat's folder)" },
     \\        "worktree": { "type": "string", "description": "a new branch name: the chat works in a new git worktree of the project on that branch (the folder is made next to the other worktrees of the repo)" },
