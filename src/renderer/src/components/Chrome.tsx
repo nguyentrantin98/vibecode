@@ -24,7 +24,7 @@ import {
   SquareTerminal
 } from 'lucide-react'
 import { basename, useStore, type Chat } from '../store'
-import { defaultAgent, installedAgents, openFile, openFolder, openSession, selectChat, setDefaultAgent, toggleBottom, toggleTheme } from '../actions'
+import { defaultAgent, installedAgents, openFile, openFolder, openSession, repairCodex, selectChat, setDefaultAgent, toggleBottom, toggleTheme } from '../actions'
 import { AGENTS, agentDef } from '../../../shared/agents'
 import { languageOf } from '../fileModelsLite'
 import { FileIcon, Logo, StatusDot, statusText } from './icons'
@@ -440,6 +440,7 @@ export function StatusBar(): React.JSX.Element {
           </button>
         )}
         <UpdateButton />
+        <CodexRepair />
         {total > 0 && (
           <button className="sb-item" onClick={() => useStore.setState({ sidebarView: 'chats', sidebarOpen: true })}>
             {working > 0 ? <Loader2 size={12} className="spin" /> : <MessagesSquare size={12} />}
@@ -554,6 +555,7 @@ function AgentPicker(): React.JSX.Element {
   }, [open])
 
   const missing = AGENTS.filter((a) => !list.includes(a.id))
+  const broken = (id: string): boolean => !!useStore.getState().agents.find((x) => x.id === id)?.broken
   return (
     <div className="sb-agent" ref={ref}>
       {cur ? (
@@ -591,19 +593,51 @@ function AgentPicker(): React.JSX.Element {
             <button
               key={a.id}
               className="menu-item missing"
-              title={t(`Install ${a.label}:\n${a.install}`, `Cài ${a.label}:\n${a.install}`)}
+              title={broken(a.id) ? t(`An update of ${a.label} stopped half way: click to repair it`, `Bản cập nhật ${a.label} bị dở dang: bấm để sửa`) : t(`Install ${a.label}:\n${a.install}`, `Cài ${a.label}:\n${a.install}`)}
               onClick={() => {
                 setOpen(false)
+                if (broken(a.id)) return void repairCodex(true)
                 void installMissing(a, t, 'use')
               }}
             >
               <span className="menu-item-main">{a.label}</span>
-              <span className="menu-item-sub">{t('install', 'cài đặt')}</span>
+              <span className="menu-item-sub">{broken(a.id) ? t('broken update · repair', 'cập nhật hỏng · sửa') : t('install', 'cài đặt')}</span>
             </button>
           ))}
         </div>
       )}
     </div>
+  )
+}
+
+/** Repairing a Codex its own update left half installed (actions.ts repairCodex): what it is at; a click on a failure retries. */
+function CodexRepair(): React.JSX.Element | null {
+  const repair = useStore((s) => s.codexRepair)
+  const t = useT()
+  if (!repair) return null
+  if (repair.state === 'failed')
+    return (
+      <button className="sb-item warn" title={`${repair.msg ?? ''}\n\n${t('Click to try again', 'Bấm để thử lại')}`} onClick={() => void repairCodex(true)}>
+        <CircleAlert size={12} /> {t('Codex repair failed · retry', 'Sửa Codex thất bại · thử lại')}
+      </button>
+    )
+  if (repair.state === 'done')
+    return (
+      <span className="sb-item ok">
+        <CircleCheck size={12} /> {t('Codex repaired', 'Đã sửa Codex')}
+      </span>
+    )
+  return (
+    <span
+      className="sb-item"
+      title={t(
+        'An update of Codex stopped half way (Windows cannot replace a Codex that is running). It is installed again; open Codex chats restart in the same conversations.',
+        'Bản cập nhật Codex bị dở dang (Windows không thay được Codex đang chạy). Đang cài lại; các chat Codex đang mở sẽ khởi động lại, giữ nguyên hội thoại.'
+      )}
+    >
+      <Loader2 size={12} className="spin" />
+      {repair.state === 'waiting' ? t('Codex: repairing once its chats finish…', 'Codex: sẽ sửa khi các chat xong việc…') : t('Repairing Codex…', 'Đang sửa Codex…')}
+    </span>
   )
 }
 

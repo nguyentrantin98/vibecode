@@ -122,6 +122,8 @@ export const api = {
   claude: {
     detect: (): Promise<ClaudeInfo> => invoke('claude_detect'),
     agents: (): Promise<AgentInfo[]> => invoke('agents_detect'),
+    /** installs a half-updated agent (Codex) again, first ending its programs that hold its files */
+    repairAgent: (id: string): Promise<void> => invoke('agents_repair', { id }),
     usage: (): Promise<UsageLimit[] | null> => invoke('claude_usage'),
     memory: (): Promise<{ usedBytes: number; totalBytes: number } | null> => invoke('sys_memory'),
     thermal: (): Promise<ThermalInfo | null> => invoke('sys_thermal'),

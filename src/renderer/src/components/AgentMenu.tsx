@@ -4,7 +4,7 @@ import { Plus, X } from 'lucide-react'
 import { AGENTS, type AgentDef, type AgentId } from '../../../shared/agents'
 import type { CodexAccount } from '../../../shared/types'
 import { useStore } from '../store'
-import { addCodexAccount, codexAccountName, codexLoad, codexRestingUntil, defaultAgent, installAgent, loadCodexAccounts, newRemoteChat, removeCodexAccount, signInCodexAccount } from '../actions'
+import { addCodexAccount, codexAccountName, codexLoad, codexRestingUntil, defaultAgent, installAgent, loadCodexAccounts, newRemoteChat, removeCodexAccount, repairCodex, signInCodexAccount } from '../actions'
 import { useT, type T } from '../i18n'
 
 /**
@@ -218,6 +218,8 @@ export function NewChatMenu(props: {
               const ok = found(a.id)
               // the command is there, but it is another program of the same name
               const wrong = !ok && !!agents.find((x) => x.id === a.id)?.wrong
+              // an update of it stopped half way
+              const broken = !ok && !!agents.find((x) => x.id === a.id)?.broken
               const fix = a.clash ? `npm uninstall -g ${a.clash}\n${a.install}` : a.install
               return (
                 <button
@@ -226,18 +228,21 @@ export function NewChatMenu(props: {
                   title={
                     ok
                       ? t(`Start a ${a.label} chat in this folder`, `Bắt đầu chat ${a.label} trong thư mục này`)
-                      : wrong
-                        ? t(`The "${a.cmd}" command on this PC is not ${a.label} — click to fix it:\n${fix}`, `Lệnh "${a.cmd}" trên máy này không phải ${a.label} — bấm để sửa:\n${fix}`)
-                        : t(`${a.label} isn't installed — click to install it:\n${a.install}`, `Chưa cài ${a.label} — bấm để cài:\n${a.install}`)
+                      : broken
+                        ? t(`An update of ${a.label} stopped half way: click to repair it`, `Bản cập nhật ${a.label} bị dở dang: bấm để sửa`)
+                        : wrong
+                          ? t(`The "${a.cmd}" command on this PC is not ${a.label} — click to fix it:\n${fix}`, `Lệnh "${a.cmd}" trên máy này không phải ${a.label} — bấm để sửa:\n${fix}`)
+                          : t(`${a.label} isn't installed — click to install it:\n${a.install}`, `Chưa cài ${a.label} — bấm để cài:\n${a.install}`)
                   }
                   onClick={() => {
                     setAt(null)
                     if (ok) return onPick(a.id)
+                    if (broken) return void repairCodex(true)
                     void installMissing(a, t, 'chat')
                   }}
                 >
                   <span className="menu-item-main">{a.label}</span>
-                  <span className="menu-item-sub">{wrong ? t('wrong program · fix', 'sai chương trình · sửa') : !ok ? t('not installed · install', 'chưa cài · cài đặt') :a.id === def ? t('default', 'mặc định') : a.cmd}</span>
+                  <span className="menu-item-sub">{broken ? t('broken update · repair', 'cập nhật hỏng · sửa') : wrong ? t('wrong program · fix', 'sai chương trình · sửa') : !ok ? t('not installed · install', 'chưa cài · cài đặt') :a.id === def ? t('default', 'mặc định') : a.cmd}</span>
                 </button>
               )
             })}

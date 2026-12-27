@@ -22,6 +22,7 @@ pub const commands = .{
     .{ "pty_alive", pty_alive },
     .{ "claude_detect", claude_detect },
     .{ "agents_detect", agents_detect },
+    .{ "agents_repair", agents_repair },
 };
 
 /// The app is quitting: the terminals in this process end with it, the ones in the PTY host
@@ -95,16 +96,102 @@ const AgentInfo = struct {
     found: bool,
     /// on PATH, but another program of the same name: chats with it would close at once
     wrong: bool = false,
+    /// installed, but an update left it half done (agents_repair puts it back)
+    broken: bool = false,
 };
 
 fn agents_detect(call: *ipc.Call) ![agents.len]AgentInfo {
     var out: [agents.len]AgentInfo = undefined;
     for (&out, agents) |*o, ag| {
         const path = core.which(call.arena, ag[1]);
+        // (before asking `--version`: a half-installed Codex does not say its name either)
+        if (std.mem.eql(u8, ag[0], "codex") and codexBroken(call.arena, path)) {
+            o.* = .{ .id = ag[0], .found = false, .broken = true };
+            continue;
+        }
         const wrong = if (path) |p| isImpostor(ag[0], ag[1], p) else false;
         o.* = .{ .id = ag[0], .found = path != null and !wrong, .wrong = wrong };
     }
     return out;
+}
+
+// ---------------- a Codex update that went wrong ----------------
+//
+// Codex updates itself with `npm install -g @openai/codex`. On Windows a program that is running
+// cannot be replaced, so an update made while a Codex chat (or `codex login`) is open stops half
+// way: npm has already removed the `codex` command, or emptied the package holding codex.exe, and
+// every Codex after it fails ("'codex' is not recognized", "Missing optional dependency").
+
+/// The npm package of Codex (`<npm prefix>\node_modules\@openai\codex`): next to the `codex`
+/// command when there is one, else in npm's usual prefix. Null when Codex is not installed by npm.
+fn codexPackage(a: Allocator, cmd_path: ?[]const u8) ?[]const u8 {
+    if (!core.is_windows) return null;
+    const prefix = if (cmd_path) |p|
+        std.fs.path.dirname(p) orelse return null
+    else
+        std.fs.path.join(a, &.{ core.getenv("APPDATA") orelse return null, "npm" }) catch return null;
+    const pkg = std.fs.path.join(a, &.{ prefix, "node_modules", "@openai", "codex" }) catch return null;
+    const manifest = std.fs.path.join(a, &.{ pkg, "package.json" }) catch return null;
+    return if (core.isFile(manifest)) pkg else null;
+}
+
+/// Whether Codex is installed by npm but cannot run: no `codex` command, or no codex.exe where
+/// its launcher looks (the package for this machine, or the `vendor` folder of older versions).
+fn codexBroken(a: Allocator, cmd_path: ?[]const u8) bool {
+    const pkg = codexPackage(a, cmd_path) orelse return false;
+    return codexBrokenAt(a, pkg, cmd_path != null);
+}
+
+fn codexBrokenAt(a: Allocator, pkg: []const u8, has_cmd: bool) bool {
+    if (!has_cmd) return true;
+    const arm = builtin.cpu.arch == .aarch64;
+    const triple = if (arm) "aarch64-pc-windows-msvc" else "x86_64-pc-windows-msvc";
+    const platform = std.fs.path.join(a, &.{ pkg, "node_modules", "@openai", if (arm) "codex-win32-arm64" else "codex-win32-x64" }) catch return false;
+    const exe = std.fs.path.join(a, &.{ platform, "vendor", triple, "bin", "codex.exe" }) catch return false;
+    const manifest = std.fs.path.join(a, &.{ platform, "package.json" }) catch return false;
+    if (core.isFile(manifest) and core.isFile(exe)) return false;
+    const old = std.fs.path.join(a, &.{ pkg, "vendor", triple, "bin", "codex.exe" }) catch return false;
+    return !core.isFile(old);
+}
+
+/// Ends every program run from `dir` (codex.exe and its helpers): Windows keeps their files locked.
+fn stopProgramsIn(a: Allocator, dir: []const u8) void {
+    const quoted = std.mem.replaceOwned(u8, a, dir, "'", "''") catch return;
+    const script = std.fmt.allocPrint(a, "$d = '{s}\\'; Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) }} | Stop-Process -Force -ErrorAction SilentlyContinue", .{quoted}) catch return;
+    _ = core.run(a, &.{ "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script }, .{}) catch {};
+    // (their files are let go a moment after they end)
+    core.sleepMs(800);
+}
+
+/// The last lines of what npm said, for the page to show.
+fn lastLines(text: []const u8, n: usize) []const u8 {
+    const t = std.mem.trimEnd(u8, text, " \r\n\t");
+    var i = t.len;
+    var lines: usize = 0;
+    while (i > 0) : (i -= 1) {
+        if (t[i - 1] == '\n') {
+            lines += 1;
+            if (lines == n) break;
+        }
+    }
+    return t[i..];
+}
+
+/// Puts a half-installed Codex back: ends the Codex programs still holding its files (the page
+/// has stopped its own Codex chats first), then installs it again with npm.
+fn agents_repair(call: *ipc.Call, args: struct { id: []const u8 }) !void {
+    const a = call.arena;
+    if (!std.mem.eql(u8, args.id, "codex")) return call.fail("{s} cannot be repaired here", .{args.id});
+    const pkg = codexPackage(a, core.which(a, "codex")) orelse return call.fail("Codex is not installed with npm on this machine", .{});
+    var said: []const u8 = "";
+    // twice: a Codex that started meanwhile may hold a file again
+    for (0..2) |_| {
+        stopProgramsIn(a, pkg);
+        const r = core.run(a, &.{ "cmd.exe", "/d", "/c", "npm", "install", "-g", "@openai/codex@latest" }, .{}) catch |e| return call.fail("npm could not be run: {s}", .{@errorName(e)});
+        if (r.ok() and !codexBroken(a, core.which(a, "codex"))) return;
+        said = lastLines(if (r.stderr.len > 0) r.stderr else r.stdout, 6);
+    }
+    return call.fail("npm install -g @openai/codex@latest failed:\n{s}", .{said});
 }
 
 /// (id, what the agent's `--version` says) for the agents whose command name another program
@@ -1500,4 +1587,30 @@ test "a command that only shares the agent's name" {
     try testing.expect(!saysName("", "codex"));
     // only Codex's command is known to have a namesake
     try testing.expect(!isImpostor("claude", "claude", "C:\\nowhere\\claude.cmd"));
+}
+
+test "a Codex that an update left half installed" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pkg = try std.fs.path.join(a, &.{ core.tempDir(), try std.fmt.allocPrint(a, "vibe-codexpkg-{d}", .{core.nowMs()}) });
+    defer std.Io.Dir.cwd().deleteTree(core.io, pkg) catch {};
+    const arm = builtin.cpu.arch == .aarch64;
+    const triple = if (arm) "aarch64-pc-windows-msvc" else "x86_64-pc-windows-msvc";
+    const platform = try std.fs.path.join(a, &.{ pkg, "node_modules", "@openai", if (arm) "codex-win32-arm64" else "codex-win32-x64" });
+    const exe = try std.fs.path.join(a, &.{ platform, "vendor", triple, "bin", "codex.exe" });
+    try core.writeFile(exe, "MZ");
+    // npm emptied the package of everything but the running codex.exe
+    try testing.expect(codexBrokenAt(a, pkg, true));
+    try core.writeFile(try std.fs.path.join(a, &.{ platform, "package.json" }), "{}");
+    try testing.expect(!codexBrokenAt(a, pkg, true));
+    // the `codex` command is gone
+    try testing.expect(codexBrokenAt(a, pkg, false));
+    // an older Codex kept its program in the package itself
+    try std.Io.Dir.cwd().deleteTree(core.io, platform);
+    try core.writeFile(try std.fs.path.join(a, &.{ pkg, "vendor", triple, "bin", "codex.exe" }), "MZ");
+    try testing.expect(!codexBrokenAt(a, pkg, true));
+
+    try testing.expectEqualStrings("b\nc", lastLines("a\nb\nc\n", 2));
+    try testing.expectEqualStrings("a\nb", lastLines("a\nb", 6));
 }

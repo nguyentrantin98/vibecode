@@ -60,6 +60,8 @@ interface State {
   agents: AgentInfo[]
   /** Codex's own login first, then the Codex accounts added in the app */
   codexAccounts: CodexAccount[]
+  /** repairing a Codex an update left half installed: waiting for its chats to finish, running, done or failed */
+  codexRepair: { state: 'waiting' | 'running' | 'done' | 'failed'; msg?: string } | null
   /** AI picked as "in use" — a plain New chat starts with it */
   preferredAgent: AgentId | null
   git: GitState
@@ -147,6 +149,7 @@ export const useStore = create<State>((set) => ({
     }
   })(),
   codexAccounts: [],
+  codexRepair: null,
   git: { isRepo: false, root: null, branch: null, files: [] },
   fsTick: 0,
   projects: [],

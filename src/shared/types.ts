@@ -213,6 +213,8 @@ export interface AgentInfo {
   found: boolean
   /** on PATH, but another program of the same name (its `--version` says so): cannot chat */
   wrong?: boolean
+  /** installed, but an update stopped half way (Codex updating itself while it ran): the app repairs it */
+  broken?: boolean
 }
 
 export interface ClaudeInfo {

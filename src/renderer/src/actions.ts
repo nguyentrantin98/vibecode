@@ -166,6 +166,8 @@ onTerminalEvents({
   reveal: (path, isDir) => revealInApp(path, isDir),
   // A local dev server showing up in a chat's output becomes that chat's Web page.
   data: (id, data) => {
+    // Codex failing to start after one of its updates went wrong: it is put back by itself
+    if (CODEX_BROKEN_RE.test(data)) void checkCodex()
     const chat = st().chats.find((c) => c.id === id)
     if (!chat) return
     // Startup prompts: the trust-folder question is always answered "Yes" (you only open your own
@@ -523,6 +525,77 @@ export function installAgent(id: AgentId, then: 'chat' | 'use' = 'chat'): boolea
 export async function detectClaude(): Promise<void> {
   const [claude, agents] = await Promise.all([window.api.claude.detect(), window.api.claude.agents().catch(() => []), loadCodexAccounts()])
   useStore.setState({ claude, agents })
+  if (!st().codexRepair && agents.some((a) => a.id === 'codex' && a.broken)) void repairCodex()
+}
+
+/* ---------------- a Codex update that went wrong ---------------- */
+
+/** What a terminal shows when Codex cannot start because an update of it stopped half way. */
+const CODEX_BROKEN_RE = /'codex' is not recognized|codex: (?:command )?not found|Missing optional dependency @openai\/codex/
+
+let codexChecking = false
+/** Looks whether Codex is half installed (after a terminal said it would not start), and repairs it. */
+async function checkCodex(): Promise<void> {
+  if (codexChecking || st().codexRepair?.state === 'waiting' || st().codexRepair?.state === 'running') return
+  codexChecking = true
+  try {
+    const agents = await window.api.claude.agents().catch(() => null)
+    if (!agents) return
+    useStore.setState({ agents })
+    if (agents.some((a) => a.id === 'codex' && a.broken)) await repairCodex()
+  } finally {
+    codexChecking = false
+  }
+}
+
+/** shells running `codex login` for an added account (shell id → account id) */
+const loginShells = new Map<string, string>()
+let repairFailedAt = 0
+
+/**
+ * Puts back a Codex its own update left half installed (on Windows a running Codex cannot be
+ * replaced, so updating it while a chat had it open leaves no `codex` command, or no codex.exe).
+ * Waits until no Codex chat here is working, stops the open ones (their programs hold the files),
+ * installs Codex again, then brings the chats back (same conversations) and retypes a failed
+ * `codex login`. Automatic attempts stop for 10 minutes after one fails; `force` (a click) retries.
+ */
+export async function repairCodex(force = false): Promise<void> {
+  const now = st().codexRepair?.state
+  if (now === 'waiting' || now === 'running' || (!force && Date.now() - repairFailedAt < 10 * 60_000)) return
+  const local = (): Chat[] => st().chats.filter((c) => c.agent === 'codex' && !c.host && c.status !== 'exited')
+  useStore.setState({ codexRepair: { state: 'waiting' } })
+  while (local().some((c) => c.status === 'working')) await new Promise((r) => setTimeout(r, 5000))
+  useStore.setState({ codexRepair: { state: 'running' } })
+  // the ones that never got Codex started start fresh (unless opened from its history); the others pick their conversation back up
+  const stopped = st()
+    .chats.filter((c) => c.agent === 'codex' && !c.host)
+    .map((c) => ({ id: c.id, failed: CODEX_BROKEN_RE.test(readScreen(c.id)), wasLive: c.status !== 'exited' }))
+  for (const c of stopped) if (c.wasLive) window.api.pty.kill(c.id)
+  try {
+    await window.api.claude.repairAgent('codex')
+  } catch (e) {
+    repairFailedAt = Date.now()
+    useStore.setState({ codexRepair: { state: 'failed', msg: String((e as Error)?.message ?? e) } })
+    return
+  }
+  repairFailedAt = 0
+  useStore.setState({ codexRepair: { state: 'done' } })
+  await detectClaude()
+  for (const c of stopped) {
+    const chat = st().chats.find((x) => x.id === c.id)
+    if (!chat || !(c.wasLive || c.failed)) continue
+    if (c.failed && !chat.sessionId) {
+      st().patchChat(c.id, { status: 'starting', error: undefined })
+      restartTerm(c.id, { claudeArgs: agentFlags(chat.agent, chat.permissionMode) })
+    } else restartChat(c.id)
+  }
+  for (const [sh, acc] of loginShells) {
+    if (!st().shells.some((s) => s.id === sh && !s.exited)) loginShells.delete(sh)
+    else if (CODEX_BROKEN_RE.test(readScreen(sh)) && !st().codexAccounts.find((a) => a.id === acc)?.signedIn) writeToTerm(sh, 'codex login\r')
+  }
+  setTimeout(() => {
+    if (st().codexRepair?.state === 'done') useStore.setState({ codexRepair: null })
+  }, 8000)
 }
 
 /* ---------------- Codex accounts ---------------- */
@@ -602,6 +675,7 @@ export async function addCodexAccount(): Promise<void> {
 export function signInCodexAccount(id: string): void {
   const sh = newShell({ codexAccount: id })
   if (!sh) return
+  loginShells.set(sh, id)
   // (the same pause the shell needs before it takes typing, as installing an agent does)
   setTimeout(() => writeToTerm(sh, 'codex login\r'), 900)
   const until = Date.now() + 10 * 60_000
